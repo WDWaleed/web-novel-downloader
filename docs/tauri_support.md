@@ -1,6 +1,6 @@
 # WNDownloader desktop — development and support
 
-Status: **M8.3 one-click update and rebuild**, on top of the
+Status: **M8.4 EPUB rebuild and open actions**, on top of the
 `v2.0.0-alpha.2` library/API service. M6 adds the Tauri shell, supervised
 Python sidecar, React app shell, generated API client, and Windows integration.
 M7 adds the library screen, add-novel preview flow, novel detail and virtualized
@@ -11,7 +11,9 @@ screens, update counts and chapter diff previews, last-check errors with Retry,
 update badges with an updates-available filter, and manual-only presentation for
 Fenrir Realm. M8.3 adds one-click delta updates with a confirmation sheet,
 atomic EPUB replacement, and partial-failure recovery through Retry failed or
-Rebuild anyway. M8.3 does not tag `v2.0.0-beta.1`; that tag remains scheduled
+Rebuild anyway. M8.4 adds full and selected EPUB rebuilds, a native Save a copy
+dialog, Open EPUB and Reveal files actions, and EPUB size, chapter-count, and
+last-built facts. M8.4 does not tag `v2.0.0-beta.1`; that tag remains scheduled
 for M8.6, after the library, job, and settings screens are complete.
 
 The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
@@ -24,7 +26,7 @@ lifecycle, paths, diagnostics, and OS integration.
 ```text
 React 19 renderer
   ├─ Tauri IPC: service endpoint/token, status, restart, diagnostics,
-  │             open/reveal, app version
+  │             open/reveal/save copy, app version
   └─ HTTP + SSE: http://127.0.0.1:<ephemeral-port>/api/*
                     │
                     ▼
@@ -153,8 +155,8 @@ its detail screen. Duplicate adds are also rejected by the service with
 ### Novel detail and chapters
 
 The detail screen shows the cover, title, author, source link, status badge,
-description, last/next check times, EPUB filename and age, chapter progress,
-and the action bar:
+description, last/next check times, EPUB filename, size, chapter count, and
+last-built time, chapter progress, and the action bar:
 
 - **Check now** checks the source index (disabled for Fenrir Realm, whose
   rendered chapter grid provides no stable IDs or diff support). The detail
@@ -179,12 +181,30 @@ and the action bar:
   **Retry failed** (requeues a delta update for the remaining chapters) and
   **Rebuild anyway** (explicitly rebuilds from all complete local chapters,
   including newly saved ones).
-- **Rebuild** rebuilds the EPUB offline from complete and retained removed
-  chapters with files ordered by ordinal (requires at least one completed
-  chapter). With no complete chapters the job reports `no_chapters` and does
-  not build.
+- **Rebuild EPUB** rebuilds the EPUB offline from every complete and retained
+  removed chapter with a file, ordered by ordinal (enabled when at least one
+  chapter is complete). When the job finishes, the detail screen reports the
+  included chapter count; an empty result reports `no_chapters` and does not
+  build.
+- **Rebuild selected** opens a dialog for an inclusive start/end chapter
+  ordinal range, a chapter-state filter (complete plus retained removed,
+  complete only, or retained removed only), and an optional **Current remote
+  chapters only** setting that excludes retained removed chapters. Retained
+  removed chapters stay included by default; the current-remote-only option
+  excludes them. The dialog validates whole-number bounds and start <= end
+  before queueing, and shows API conflicts inline without closing the dialog.
+  The action is enabled when any complete or retained removed chapter exists;
+  rebuild actions stay disabled when none do.
+- **Save a copy** opens the native Windows save dialog with the EPUB filename
+  as the suggested name, copies the current EPUB to the chosen `.epub`
+  destination, and reports where it was saved. Cancelling the dialog does
+  nothing; a failed copy shows the error and leaves the library EPUB untouched.
+  Saving over the current EPUB is rejected.
 - **Open EPUB** opens the existing EPUB with the default handler; **Reveal
-  files** opens the novel's folder in Explorer.
+  files** opens the novel's folder in Explorer. Open EPUB resolves the
+  library-relative EPUB path against the service-provided library root, and
+  Reveal files builds the novel folder from the service-provided novels root
+  and novel ID before calling the allowlisted Tauri commands.
 - **Edit metadata** opens the metadata, cover, stylesheet, and settings dialog.
 
 Queued actions show a confirmation with a **View activity** link. The chapter
@@ -408,11 +428,21 @@ process remains.
 | `app_diagnostics` | Versions, service status/error, OS/arch, data/log paths, desktop log, restarts |
 | `open_path` | Open an absolute existing file or folder with its default handler |
 | `reveal_path` | Show an absolute existing file in Explorer, or open a folder |
+| `save_epub_copy` | Copy an absolute existing `.epub` file to a user-chosen location through the native save dialog |
 
 `open_path` and `reveal_path` reject empty, relative, or missing paths and pass
 the path as a single process argument. They never invoke a shell or accept
-URLs. The UI is responsible for presenting paths returned by the service; it
-does not construct filesystem paths on its own.
+URLs. `save_epub_copy` validates an absolute existing `.epub` source, sanitizes
+the suggested filename, and opens the native Windows `GetSaveFileNameW` dialog.
+Cancelling returns without copying. A chosen destination must be an absolute
+`.epub` path in an existing folder and must differ from the current EPUB; the
+copy is written to a sibling temporary file and replaced atomically with
+`MoveFileExW`, removing the temporary file on failure. `open_path`,
+`reveal_path`, and `save_epub_copy` use only `windows-sys` bindings in the Rust
+shell; no dialog plugin permission is added to capabilities. The UI resolves the
+library-relative EPUB path against the service-provided library root and builds
+the novel folder from the service-provided novels root and novel ID before
+calling these commands.
 
 The updater plugin is compiled but initialized only in non-debug builds. The
 configuration has no endpoint, public key, or updater artifacts until M10.3,
@@ -530,7 +560,7 @@ constant time and redacted from logs. Allowed browser origins are
 | POST | `/api/novels/{id}/check` | Enqueue an update check |
 | POST | `/api/novels/{id}/download` | Enqueue a selected download |
 | POST | `/api/novels/{id}/update` | Enqueue a delta update |
-| POST | `/api/novels/{id}/rebuild` | Enqueue an offline EPUB rebuild |
+| POST | `/api/novels/{id}/rebuild` | Enqueue an offline EPUB rebuild, optionally by ordinal range, state, or current-remote-only |
 | POST | `/api/novels/{id}/metadata` | Enqueue a metadata/cover refresh |
 | GET | `/api/novels/{id}/epub` | Stream the stored EPUB |
 | GET | `/api/novels/{id}/cover` | Stream the active stored cover |
@@ -556,7 +586,13 @@ only one queued or running job. Adding a novel that already exists for the same
 source returns a conflict envelope with `existing_novel_id` and
 `existing_title` rather than merging. Cover uploads reject non-JPEG/PNG/WebP
 bytes and payloads over 5 MB; stylesheet overrides reject blank content and
-content over 1,048,576 characters.
+content over 1,048,576 characters. Novel responses include optional
+`epub_size_bytes` and `epub_chapter_count` alongside `epub_updated_at`, recorded
+whenever an EPUB is stored; clients show explicit unknown fallbacks for EPUBs
+built before these fields existed. Rebuild requests accept optional `start`
+and `end` ordinals (`>= 1`, inclusive), `state` (`all`, `complete`, or
+`removed`), and `current_remote_only`; invalid ranges and `removed` combined
+with current-remote-only are rejected with validation errors.
 
 ### Configuration
 
@@ -625,7 +661,14 @@ EPUB untouched and removes temporary files. Any failed chapter marks the job
 job result for retry or explicit **Rebuild anyway**; a retry update downloads
 only chapters still missing from the manifest, while an explicit rebuild uses
 all complete local chapters including newly saved ones. An empty rebuild
-returns `no_chapters` instead of building.
+returns `no_chapters` instead of building. Rebuild selection narrows the same
+database query with an inclusive ordinal range, an explicit state filter, or
+current-remote-only (complete rows only); the default remains complete plus
+retained removed rows with files in ordinal order. Stored EPUBs record file
+size, chapter count, and build time through migration `004_epub_metadata.sql`,
+and a successful rebuild result includes `epub_chapter_count` for the UI
+notice. A concurrent rebuild for a novel with an active job returns the
+standard conflict envelope.
 
 Scheduled checks fetch metadata and the remote index only; they never fetch a
 chapter page and never depend on a local manifest. The latest check outcome is
@@ -727,10 +770,24 @@ saved chapters, removed rows in ordinal order, atomic Pandoc replacement and
 failure cleanup, the update confirmation and partial-failure desktop dialogs,
 and `no_chapters` results.
 
+M8.4 gate evidence (2026-12-20): 609 Python tests (3 skipped, OK) with ruff and
+mypy clean, 112 desktop tests across 17 files, `tsc --noEmit`, the Vite
+production build, 21 Rust tests with 1 ignored, and `version:check` pass.
+Coverage includes full rebuilds with retained removed chapters, explicit
+ordinal-range/state/current-remote-only selection filters, persisted EPUB
+size/chapter-count/build-time metadata, a 1,000-chapter fixture seed and real
+EPUB rebuild, empty-selection `no_chapters` and concurrent 409 conflicts,
+empty-library and no-complete-chapter disabled actions, the Rebuild selected
+dialog validation and payload, tracked completion notices with chapter counts,
+EPUB facts display, native Open EPUB/Reveal files/Save a copy invocation with
+library-relative path resolution and save cancel/error handling, and Rust
+native save dialog validation and atomic copy helpers. Manual open in an
+installed EPUB reader remains pending user acceptance.
+
 ## Release status
 
 - `v2.0.0-alpha.2` remains the latest tag and describes the service/API layer.
-- M6, M7, M8.1, M8.2, and M8.3 are committed without a tag. `v2.0.0-beta.1` is
-  reserved for M8.6, after the feature-complete desktop UI.
+- M6, M7, M8.1, M8.2, M8.3, and M8.4 are committed without a tag.
+  `v2.0.0-beta.1` is reserved for M8.6, after the feature-complete desktop UI.
 - Packaging, the bundled service executable, installer validation, and updater
   signing remain M9–M10 work. Until then, `tauri dev` is the supported path.

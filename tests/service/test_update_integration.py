@@ -278,6 +278,116 @@ class UpdateIntegrationTests(unittest.TestCase):
         self.assertEqual(result["reason"], "no_chapters")
         self.assertEqual(builder.calls, [])
 
+    def test_rebuild_selection_filters_and_persists_epub_metadata(self) -> None:
+        self.seed(5)
+        all_chapters = fixture_chapters(5)
+        self.run_job("check", FakeAdapter(chapters=all_chapters[:2] + all_chapters[3:]))
+        removed = self.context.chapters.get_by_source_id(self.novel.id, "3")
+        assert removed is not None
+        self.assertEqual(removed.state, "removed")
+        self.assertIsNotNone(removed.file_path)
+
+        ranged = RecordingEpubBuilder(b"range-payload")
+        job_id = self.run_job(
+            "rebuild",
+            FakeAdapter(),
+            builder=ranged,
+            payload={"start": 2, "end": 4},
+        )
+        finished = self.context.jobs.require(job_id)
+        self.assertEqual(finished.status, "succeeded")
+        self.assertEqual(
+            [Path(path).name for path in ranged.calls[0]["chapter_files"]],
+            ["chapter_0002.html", "chapter_0003.html", "chapter_0004.html"],
+        )
+        novel = self.context.novels.require(self.novel.id)
+        self.assertEqual(novel.epub_size_bytes, len(b"range-payload"))
+        self.assertEqual(novel.epub_chapter_count, 3)
+        self.assertIsNotNone(novel.epub_updated_at)
+
+        for options in ({"state": "complete"}, {"current_remote_only": True}):
+            builder = RecordingEpubBuilder(b"filtered")
+            filtered_id = self.run_job(
+                "rebuild", FakeAdapter(), builder=builder, payload=options
+            )
+            self.assertEqual(self.context.jobs.require(filtered_id).status, "succeeded")
+            self.assertEqual(
+                [Path(path).name for path in builder.calls[0]["chapter_files"]],
+                [
+                    "chapter_0001.html",
+                    "chapter_0002.html",
+                    "chapter_0004.html",
+                    "chapter_0005.html",
+                ],
+                options,
+            )
+
+        removed_only = RecordingEpubBuilder(b"removed-only")
+        removed_id = self.run_job(
+            "rebuild",
+            FakeAdapter(),
+            builder=removed_only,
+            payload={"state": "removed", "start": 3, "end": 3},
+        )
+        self.assertEqual(self.context.jobs.require(removed_id).status, "succeeded")
+        self.assertEqual(
+            [Path(path).name for path in removed_only.calls[0]["chapter_files"]],
+            ["chapter_0003.html"],
+        )
+        novel = self.context.novels.require(self.novel.id)
+        self.assertEqual(novel.epub_size_bytes, len(b"removed-only"))
+        self.assertEqual(novel.epub_chapter_count, 1)
+
+        empty_builder = RecordingEpubBuilder(b"never")
+        previous = self.stored_epub_path().read_bytes()
+        empty_id = self.run_job(
+            "rebuild",
+            FakeAdapter(),
+            builder=empty_builder,
+            payload={"state": "removed", "start": 1, "end": 2},
+        )
+        empty = self.context.jobs.require(empty_id)
+        self.assertEqual(empty.status, "succeeded")
+        empty_result = json.loads(empty.result_json or "{}")
+        self.assertEqual(empty_result["status"], "no_chapters")
+        self.assertEqual(empty_result["reason"], "no_chapters")
+        self.assertEqual(empty_builder.calls, [])
+        self.assertEqual(self.stored_epub_path().read_bytes(), previous)
+
+    def test_rebuild_succeeds_for_thousand_chapter_fixture(self) -> None:
+        chapters = fixture_chapters(1000)
+        seed_builder = RecordingEpubBuilder(b"seed-epub")
+        seed_id = self.run_job(
+            "download", FakeAdapter(chapters=chapters), builder=seed_builder
+        )
+        self.assertEqual(self.context.jobs.require(seed_id).status, "succeeded")
+        self.assertEqual(len(seed_builder.calls), 1)
+        self.assertEqual(len(seed_builder.calls[0]["chapter_files"]), 1000)
+
+        rebuild_id = self.run_job(
+            "rebuild", FakeAdapter(chapters=chapters), builder=None
+        )
+
+        finished = self.context.jobs.require(rebuild_id)
+        self.assertEqual(finished.status, "succeeded")
+        result = json.loads(finished.result_json or "{}")
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["epub_chapter_count"], 1000)
+        novel = self.context.novels.require(self.novel.id)
+        self.assertEqual(novel.epub_chapter_count, 1000)
+        self.assertIsNotNone(novel.epub_size_bytes)
+        self.assertGreater(novel.epub_size_bytes or 0, 0)
+        epub = self.stored_epub_path()
+        self.assertEqual(epub.stat().st_size, novel.epub_size_bytes)
+        with zipfile.ZipFile(epub) as archive:
+            chapter_names = [
+                name
+                for name in archive.namelist()
+                if name.startswith("EPUB/text/ch") and name.endswith(".xhtml")
+            ]
+            self.assertEqual(len(chapter_names), 1000)
+            self.assertIn("Chapter 1000", archive.read(chapter_names[-1]).decode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

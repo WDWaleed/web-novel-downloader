@@ -4679,6 +4679,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tempfile",
  "time",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

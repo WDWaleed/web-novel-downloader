@@ -84,6 +84,8 @@ export function makeNovel(overrides: Partial<Novel> = {}): Novel {
     chapter_count: 0,
     counts: {},
     epub_path: null,
+    epub_size_bytes: null,
+    epub_chapter_count: null,
     epub_updated_at: null,
     export_mode: "epub",
     export_formats: "epub",

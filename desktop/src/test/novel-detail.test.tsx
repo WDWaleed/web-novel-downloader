@@ -248,8 +248,13 @@ describe("novel detail", () => {
       screen.getByRole("button", { name: "Download missing" }),
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Rebuild" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rebuild EPUB" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Rebuild selected" }),
+    ).toBeDisabled();
     expect(screen.getByRole("button", { name: "Open EPUB" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save a copy" })).toBeDisabled();
+    expect(screen.getByText("Not built yet")).toBeInTheDocument();
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Reveal files" }),
@@ -287,8 +292,12 @@ describe("novel detail", () => {
 
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Update" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Rebuild" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rebuild EPUB" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Rebuild selected" }),
+    ).toBeEnabled();
     expect(screen.getByRole("button", { name: "Open EPUB" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save a copy" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Download missing" }),
     ).toBeDisabled();
@@ -326,7 +335,7 @@ describe("novel detail", () => {
       "title",
       "Download chapters sequentially from the source.",
     );
-    expect(screen.getByRole("button", { name: "Rebuild" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rebuild EPUB" })).toBeDisabled();
   });
 
   it("disables check and update for a rendered Fenrir index with a known count", async () => {
@@ -368,7 +377,7 @@ describe("novel detail", () => {
     expect(
       screen.getByRole("button", { name: "Download missing" }),
     ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Rebuild" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rebuild EPUB" })).toBeDisabled();
   });
 
   it("falls back to index actions when capabilities are null", async () => {
@@ -410,7 +419,7 @@ describe("novel detail", () => {
     expect(
       screen.getByRole("button", { name: "Download missing" }),
     ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Rebuild" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rebuild EPUB" })).toBeEnabled();
   });
 
   it("bases rebuild on completed chapters when the total is unknown", async () => {
@@ -438,7 +447,7 @@ describe("novel detail", () => {
     expect(
       screen.getByRole("button", { name: "Download missing" }),
     ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Rebuild" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rebuild EPUB" })).toBeEnabled();
   });
 
   it("queues an action and links to the activity screen", async () => {

@@ -46,7 +46,8 @@ pub fn run() {
             service_status,
             restart_service,
             os::open_path,
-            os::reveal_path
+            os::reveal_path,
+            os::save_epub_copy
         ])
         .setup(|app| {
             let paths = paths::AppPaths::resolve().map_err(std::io::Error::other)?;

@@ -1565,6 +1565,26 @@ body {
   white-space: nowrap;
 }
 
+.epub-facts {
+  display: inline-grid;
+  gap: 0.08rem;
+  max-width: 100%;
+  vertical-align: top;
+  line-height: 1.3;
+}
+
+.epub-facts-name,
+.epub-facts-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.epub-facts-meta {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
 .detail-source-link {
   display: inline-flex;
   align-items: center;
@@ -3181,5 +3201,61 @@ kbd {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Rebuild-selected dialog ------------------------------------------------ */
+
+.rebuild-dialog {
+  width: min(38rem, calc(100vw - 2rem));
+}
+
+.rebuild-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+  margin-top: 1.1rem;
+}
+
+.rebuild-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--surface-raised);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.rebuild-check input {
+  margin-top: 0.15rem;
+  accent-color: var(--accent);
+}
+
+.rebuild-check span {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.rebuild-check small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.rebuild-dialog .update-summary {
+  margin-top: 0.9rem;
+}
+
+.rebuild-dialog .add-error {
+  margin-top: 0.85rem;
+}
+
+@media (max-width: 560px) {
+  .rebuild-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

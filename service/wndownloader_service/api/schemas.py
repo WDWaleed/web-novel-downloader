@@ -239,6 +239,8 @@ class NovelOut(ApiModel):
     next_check_at: str | None
     last_update_result: dict[str, Any] | None
     epub_path: str | None
+    epub_size_bytes: int | None
+    epub_chapter_count: int | None
     epub_updated_at: str | None
     export_mode: str
     export_formats: str
@@ -282,6 +284,8 @@ class NovelOut(ApiModel):
             next_check_at=row.next_check_at,
             last_update_result=_loads_optional(row.last_update_result_json),
             epub_path=row.epub_path,
+            epub_size_bytes=row.epub_size_bytes,
+            epub_chapter_count=row.epub_chapter_count,
             epub_updated_at=row.epub_updated_at,
             export_mode=row.export_mode,
             export_formats=row.export_formats,
@@ -372,6 +376,20 @@ class UpdateRequest(ApiModel):
 
 class RebuildRequest(ApiModel):
     build: bool = True
+    start: int | None = Field(default=None, ge=1)
+    end: int | None = Field(default=None, ge=1)
+    state: Literal["all", "complete", "removed"] | None = None
+    current_remote_only: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_selection(self) -> RebuildRequest:
+        if self.start is not None and self.end is not None and self.start > self.end:
+            raise ValueError("start must be less than or equal to end.")
+        if self.current_remote_only and self.state == "removed":
+            raise ValueError(
+                "current_remote_only cannot be combined with the removed state."
+            )
+        return self
 
 
 class JobOut(ApiModel):

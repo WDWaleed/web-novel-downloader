@@ -297,7 +297,7 @@ class ServiceJobExecutor:
             "cover_path": _absolute_cover(self.context, novel),
             "css_file": _absolute_css(self.context, novel),
             "epub_filename": novel.epub_filename,
-            "rebuild_files": lambda: self._resolve_rebuild_files(novel),
+            "rebuild_files": lambda: self._resolve_rebuild_files(novel, payload),
         }
         if self.epub_builder is not None:
             engine_options["epub_builder"] = self.epub_builder
@@ -521,16 +521,28 @@ class ServiceJobExecutor:
         for chapter_id in removed_ids:
             self.context.chapters.mark_removed(novel.id, chapter_id)
 
-    def _resolve_rebuild_files(self, novel: NovelRow) -> list[str]:
+    def _resolve_rebuild_files(
+        self, novel: NovelRow, payload: dict[str, Any] | None = None
+    ) -> list[str]:
         """Return the Appendix A.2 rebuild input from the chapter table.
 
         Sync the manifest first so newly downloaded chapters are reflected as
         complete rows, then read complete and retained removed rows with
         files in ordinal order. The manifest is never globbed directly.
+        Optional rebuild selection filters (start/end ordinals, state, or
+        current-remote-only) narrow that query without changing the default.
         """
+        options = payload or {}
         self._sync_chapters(novel)
         files: list[str] = []
-        for row in self.context.chapters.rebuild_rows(novel.id):
+        rows = self.context.chapters.rebuild_rows(
+            novel.id,
+            start=_optional_int(options.get("start")),
+            end=_optional_int(options.get("end")),
+            states=_rebuild_states(options),
+            current_remote_only=bool(options.get("current_remote_only", False)),
+        )
+        for row in rows:
             if not row.file_path:
                 continue
             try:
@@ -555,8 +567,18 @@ class ServiceJobExecutor:
                 "Refusing to record an EPUB outside the library: %s", path
             )
             return
+        size_bytes: int | None = None
+        try:
+            size_bytes = path.stat().st_size
+        except OSError:
+            logger.warning("Could not read EPUB size for %s.", path)
         self.context.novels.set_epub(
-            novel.id, self.context.files.relative(path)
+            novel.id,
+            self.context.files.relative(path),
+            size_bytes=size_bytes,
+            chapter_count=(
+                result.epub_chapter_count if size_bytes is not None else None
+            ),
         )
 
 
@@ -580,6 +602,8 @@ def _execution(result: JobResult) -> JobExecution:
     }
     if result.diff is not None:
         payload["diff"] = result.diff.to_dict()
+    if result.epub_chapter_count is not None:
+        payload["epub_chapter_count"] = result.epub_chapter_count
     failed_chapters = failed_chapter_details(result)
     if failed_chapters:
         payload["failed_chapters"] = failed_chapters
@@ -628,6 +652,16 @@ def _optional_volumes(value: object) -> set[int] | None:
     if not isinstance(value, list):
         return None
     return {int(item) for item in value}
+
+
+def _rebuild_states(options: dict[str, Any]) -> tuple[str, ...] | None:
+    """Resolve an explicit rebuild state filter; None means complete+removed."""
+    state = options.get("state")
+    if state == "complete":
+        return ("complete",)
+    if state == "removed":
+        return ("removed",)
+    return None
 
 
 def _absolute_cover(context: AppContext, novel: NovelRow) -> str | None:

@@ -33,6 +33,20 @@ export function revealPath(path: string): Promise<void> {
   return invoke("reveal_path", { path });
 }
 
+/**
+ * Save a copy of the stored EPUB using the native Windows Save dialog.
+ * Resolves to the chosen absolute path, or null when the user cancels.
+ */
+export function saveEpubCopy(
+  source: string,
+  suggestedName?: string,
+): Promise<string | null> {
+  return invoke<string | null>("save_epub_copy", {
+    source,
+    suggested: suggestedName ?? null,
+  });
+}
+
 export function formatDiagnostics(
   diagnostics: Diagnostics,
   generatedAt: Date = new Date(),

@@ -357,7 +357,7 @@ def enqueue_rebuild(
         context,
         context.novels.require(novel_id),
         "rebuild",
-        options.model_dump(),
+        options.model_dump(exclude_none=True),
     )
 
 

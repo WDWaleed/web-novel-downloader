@@ -101,6 +101,7 @@ class JobResult:
     status: JobStatus
     outcomes: tuple[ChapterOutcome, ...] = ()
     epub_path: str | None = None
+    epub_chapter_count: int | None = None
     retained_epub: str | None = None
     diff: ChapterDiff | None = None
     reason: str | None = None
@@ -243,6 +244,7 @@ class Engine:
             )
 
             epub_path: str | None = None
+            epub_chapters: int | None = None
             retained: str | None = None
             if state.cancelled:
                 retained = self._existing_epub(metadata)
@@ -258,6 +260,7 @@ class Engine:
                         saved_files,
                         use_volumes=use_volumes,
                     )
+                    epub_chapters = len(saved_files)
 
             status: JobStatus = (
                 "cancelled"
@@ -271,6 +274,7 @@ class Engine:
                 status=status,
                 outcomes=tuple(state.outcomes),
                 epub_path=epub_path,
+                epub_chapter_count=epub_chapters,
                 retained_epub=retained,
                 reason=state.reason,
             )
@@ -359,6 +363,7 @@ class Engine:
             )
 
             epub_path: str | None = None
+            epub_chapters: int | None = None
             retained: str | None = None
             if state.cancelled or state.failed:
                 retained = self._existing_epub(metadata)
@@ -370,6 +375,7 @@ class Engine:
                         files,
                         use_volumes=use_volumes,
                     )
+                    epub_chapters = len(files)
 
             if state.cancelled:
                 status: JobStatus = "cancelled"
@@ -384,6 +390,7 @@ class Engine:
                 status=status,
                 outcomes=tuple(state.outcomes),
                 epub_path=epub_path,
+                epub_chapter_count=epub_chapters,
                 retained_epub=retained,
                 diff=diff,
                 reason=state.reason,
@@ -424,6 +431,7 @@ class Engine:
                 metadata=metadata,
                 status="complete",
                 epub_path=epub_path,
+                epub_chapter_count=len(files) if build else None,
             )
             self._finish(result)
             return result

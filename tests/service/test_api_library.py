@@ -567,6 +567,55 @@ class NovelMutationTests(LibraryApiTestBase):
         self.assertEqual(total, 5)
         self.assertEqual(len(rows), 5)
 
+    def test_rebuild_selection_validation_and_concurrent_conflict(self) -> None:
+        novel = self.add_novel()
+        payload = {
+            "start": 2,
+            "end": 4,
+            "state": "complete",
+            "build": True,
+        }
+        first = api_request(
+            self.app, "POST", f"/api/novels/{novel['id']}/rebuild", json=payload
+        )
+        self.assertEqual(first.status_code, 202, first.text)
+        self.assertEqual(first.json()["payload"], payload)
+
+        conflict = api_request(
+            self.app, "POST", f"/api/novels/{novel['id']}/rebuild"
+        )
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(
+            conflict.json()["details"]["job_id"], first.json()["id"]
+        )
+        self.context.jobs.finish(first.json()["id"], "succeeded")
+
+        for invalid in (
+            {"start": 4, "end": 2},
+            {"start": 0},
+            {"state": "removed", "current_remote_only": True},
+            {"unknown": True},
+        ):
+            response = api_request(
+                self.app,
+                "POST",
+                f"/api/novels/{novel['id']}/rebuild",
+                json=invalid,
+            )
+            self.assertEqual(response.status_code, 422, invalid)
+
+        remote_only = api_request(
+            self.app,
+            "POST",
+            f"/api/novels/{novel['id']}/rebuild",
+            json={"current_remote_only": True},
+        )
+        self.assertEqual(remote_only.status_code, 202, remote_only.text)
+        self.assertEqual(
+            remote_only.json()["payload"],
+            {"build": True, "current_remote_only": True},
+        )
+
 
 class PresentationSettingsTests(LibraryApiTestBase):
     """Metadata, cover precedence, and EPUB presentation overrides."""

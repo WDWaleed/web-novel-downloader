@@ -213,10 +213,24 @@ class NovelRepositoryTests(RepositoryTestBase):
             json.loads(checked.last_update_result_json or "{}"), {"new": 1}
         )
 
-        epub = self.novels.set_epub(novel.id, "novels/1/novel.epub")
+        epub = self.novels.set_epub(
+            novel.id,
+            "novels/1/novel.epub",
+            size_bytes=12_345,
+            chapter_count=42,
+        )
         assert epub is not None
         self.assertEqual(epub.epub_path, "novels/1/novel.epub")
+        self.assertEqual(epub.epub_size_bytes, 12_345)
+        self.assertEqual(epub.epub_chapter_count, 42)
         self.assertIsNotNone(epub.epub_updated_at)
+
+        cleared = self.novels.set_epub(novel.id, None)
+        assert cleared is not None
+        self.assertIsNone(cleared.epub_path)
+        self.assertIsNone(cleared.epub_size_bytes)
+        self.assertIsNone(cleared.epub_chapter_count)
+        self.assertIsNone(cleared.epub_updated_at)
 
 
 class ChapterRepositoryTests(RepositoryTestBase):

@@ -5,6 +5,7 @@ import {
   formatDiagnostics,
   openPath,
   revealPath,
+  saveEpubCopy,
   type Diagnostics,
 } from "../lib/diagnostics";
 
@@ -71,6 +72,25 @@ describe("diagnostics", () => {
     });
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, "reveal_path", {
       path: "C:\\Books",
+    });
+  });
+
+  it("invokes the native save copy command with a suggested name", async () => {
+    mocks.invoke.mockResolvedValueOnce("C:\\Books\\Copy.epub");
+    mocks.invoke.mockResolvedValueOnce(null);
+
+    expect(
+      await saveEpubCopy("C:\\Books\\novel.epub", "Copy.epub"),
+    ).toBe("C:\\Books\\Copy.epub");
+    expect(await saveEpubCopy("C:\\Books\\novel.epub")).toBeNull();
+
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "save_epub_copy", {
+      source: "C:\\Books\\novel.epub",
+      suggested: "Copy.epub",
+    });
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "save_epub_copy", {
+      source: "C:\\Books\\novel.epub",
+      suggested: null,
     });
   });
 

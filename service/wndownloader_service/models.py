@@ -37,6 +37,8 @@ class NovelRow:
     next_check_at: str | None
     last_update_result_json: str | None
     epub_path: str | None
+    epub_size_bytes: int | None
+    epub_chapter_count: int | None
     epub_updated_at: str | None
     export_mode: str
     export_formats: str
@@ -70,6 +72,8 @@ class NovelRow:
             next_check_at=_optional(row["next_check_at"]),
             last_update_result_json=_optional(row["last_update_result_json"]),
             epub_path=_optional(row["epub_path"]),
+            epub_size_bytes=_optional_int(row["epub_size_bytes"]),
+            epub_chapter_count=_optional_int(row["epub_chapter_count"]),
             epub_updated_at=_optional(row["epub_updated_at"]),
             export_mode=str(row["export_mode"]),
             export_formats=str(row["export_formats"]),
@@ -240,3 +244,7 @@ class IndexSync:
 
 def _optional(value: object) -> str | None:
     return None if value is None else str(value)
+
+
+def _optional_int(value: object) -> int | None:
+    return None if value is None else int(str(value))

@@ -810,10 +810,14 @@ export interface components {
             css_path: string | null;
             /** Description */
             description: string;
+            /** Epub Chapter Count */
+            epub_chapter_count: number | null;
             /** Epub Filename */
             epub_filename: string | null;
             /** Epub Path */
             epub_path: string | null;
+            /** Epub Size Bytes */
+            epub_size_bytes: number | null;
             /** Epub Updated At */
             epub_updated_at: string | null;
             /** Export Formats */
@@ -932,6 +936,14 @@ export interface components {
              * @default true
              */
             build: boolean;
+            /** Current Remote Only */
+            current_remote_only?: boolean | null;
+            /** End */
+            end?: number | null;
+            /** Start */
+            start?: number | null;
+            /** State */
+            state?: ("all" | "complete" | "removed") | null;
         };
         /** UpdateRequest */
         UpdateRequest: {

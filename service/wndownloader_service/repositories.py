@@ -73,6 +73,8 @@ class NovelRepository:
             "next_check_at",
             "last_update_result_json",
             "epub_path",
+            "epub_size_bytes",
+            "epub_chapter_count",
             "epub_updated_at",
             "export_mode",
             "export_formats",
@@ -310,10 +312,19 @@ class NovelRepository:
             last_update_result_json=result,
         )
 
-    def set_epub(self, novel_id: str, epub_path: str | None) -> NovelRow | None:
+    def set_epub(
+        self,
+        novel_id: str,
+        epub_path: str | None,
+        *,
+        size_bytes: int | None = None,
+        chapter_count: int | None = None,
+    ) -> NovelRow | None:
         return self.update(
             novel_id,
             epub_path=epub_path,
+            epub_size_bytes=size_bytes if epub_path else None,
+            epub_chapter_count=chapter_count if epub_path else None,
             epub_updated_at=utc_now() if epub_path else None,
         )
 
@@ -388,24 +399,47 @@ class ChapterRepository:
             ).fetchall()
         return [ChapterRow.from_row(row) for row in rows]
 
-    def rebuild_rows(self, novel_id: str) -> list[ChapterRow]:
+    def rebuild_rows(
+        self,
+        novel_id: str,
+        *,
+        start: int | None = None,
+        end: int | None = None,
+        states: Iterable[str] | None = None,
+        current_remote_only: bool = False,
+    ) -> list[ChapterRow]:
         """Return complete and retained removed rows that have a chapter file.
 
         This is the update/rebuild rule from Appendix A.2: both ``complete``
         and ``removed`` rows stay in the rebuild input, ordered by ordinal, so
         retained removed chapters are compiled unless the user explicitly
-        chooses a current-remote-only rebuild.
+        chooses a current-remote-only rebuild or narrows the state filter.
         """
+        selected = (
+            ("complete",)
+            if current_remote_only
+            else tuple(states or ("complete", "removed"))
+        )
+        clauses = [
+            "novel_id = ?",
+            f"state IN ({', '.join('?' for _ in selected)})",
+            "file_path IS NOT NULL",
+        ]
+        parameters: list[object] = [novel_id, *selected]
+        if start is not None:
+            clauses.append("ordinal >= ?")
+            parameters.append(start)
+        if end is not None:
+            clauses.append("ordinal <= ?")
+            parameters.append(end)
         with self._read() as connection:
             rows = connection.execute(
-                """
+                f"""
                 SELECT * FROM chapters
-                WHERE novel_id = ?
-                  AND state IN ('complete', 'removed')
-                  AND file_path IS NOT NULL
+                WHERE {' AND '.join(clauses)}
                 ORDER BY ordinal ASC, id ASC
                 """,
-                (novel_id,),
+                parameters,
             ).fetchall()
         return [ChapterRow.from_row(row) for row in rows]
 

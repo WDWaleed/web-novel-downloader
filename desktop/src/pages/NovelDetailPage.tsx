@@ -8,9 +8,11 @@ import {
   ExternalLink,
   FolderOpen,
   Hammer,
+  ListChecks,
   LoaderCircle,
   Pencil,
   RefreshCw,
+  Save,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -27,19 +29,26 @@ import {
   useNovelQuery,
   usePathsQuery,
 } from "../api/queries";
-import type { Job, Novel } from "../api/types";
+import type { Job, Novel, RebuildOptions } from "../api/types";
 import { ChapterPanel } from "../components/ChapterPanel";
 import { EditNovelDialog } from "../components/EditNovelDialog";
 import { EmptyState } from "../components/EmptyState";
 import { NovelCover } from "../components/NovelCover";
+import { RebuildSelectedDialog } from "../components/RebuildSelectedDialog";
 import { Skeleton } from "../components/Skeleton";
 import { UpdateCheckPanel } from "../components/UpdateCheckPanel";
 import {
   UpdateConfirmDialog,
   UpdatePartialDialog,
 } from "../components/UpdateDialogs";
-import { openPath, revealPath } from "../lib/diagnostics";
 import {
+  openPath,
+  revealPath,
+  saveEpubCopy,
+} from "../lib/diagnostics";
+import { epubCopyName, resolveLibraryPath } from "../lib/epub";
+import {
+  formatBytes,
   formatDateTime,
   formatRelativeTime,
   pluralize,
@@ -47,7 +56,15 @@ import {
 import { sourceMeta, statusMeta } from "../lib/novel-display";
 import { supportsUpdateChecks } from "../lib/update-check";
 
-type ActionKind = "check" | "download" | "update" | "rebuild" | "open" | "reveal";
+type ActionKind =
+  | "check"
+  | "download"
+  | "update"
+  | "rebuild"
+  | "rebuild-selected"
+  | "save"
+  | "open"
+  | "reveal";
 
 interface Notice {
   tone: "success" | "danger";
@@ -99,13 +116,20 @@ export function NovelDetailPage() {
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false);
   const [updateSubmitting, setUpdateSubmitting] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [rebuildSelectedOpen, setRebuildSelectedOpen] = useState(false);
+  const [rebuildSubmitting, setRebuildSubmitting] = useState(false);
+  const [rebuildError, setRebuildError] = useState<string | null>(null);
   const [trackedJobId, setTrackedJobId] = useState<string | null>(null);
+  const [trackedRebuildJobId, setTrackedRebuildJobId] = useState<string | null>(
+    null,
+  );
   const [partialJob, setPartialJob] = useState<Job | null>(null);
   const [partialAction, setPartialAction] = useState<"retry" | "rebuild" | null>(
     null,
   );
   const [partialError, setPartialError] = useState<string | null>(null);
   const trackedJob = useJobQuery(trackedJobId ?? undefined);
+  const trackedRebuildJob = useJobQuery(trackedRebuildJobId ?? undefined);
 
   useEffect(() => {
     const job = trackedJob.data;
@@ -153,6 +177,64 @@ export function NovelDetailPage() {
       setTrackedJobId(null);
     }
   }, [trackedJob.data, trackedJobId]);
+
+  useEffect(() => {
+    const job = trackedRebuildJob.data;
+    if (!job || !trackedRebuildJobId || job.id !== trackedRebuildJobId) {
+      return;
+    }
+    if (job.status === "succeeded") {
+      const result =
+        job.result && typeof job.result === "object"
+          ? (job.result as Record<string, unknown>)
+          : {};
+      if (result.status === "no_chapters") {
+        setNotice({
+          tone: "danger",
+          text: "No chapters available to rebuild.",
+          jobId: job.id,
+        });
+      } else {
+        const chapters =
+          typeof result.epub_chapter_count === "number"
+            ? ` ${result.epub_chapter_count} ${pluralize(
+                result.epub_chapter_count,
+                "chapter",
+              )} included.`
+            : "";
+        setNotice({
+          tone: "success",
+          text: `EPUB rebuilt.${chapters}`,
+          jobId: job.id,
+        });
+      }
+      setTrackedRebuildJobId(null);
+      if (novelId) {
+        void invalidateNovelData(novelId);
+      }
+      return;
+    }
+    if (job.status === "failed") {
+      setNotice({
+        tone: "danger",
+        text: job.message || "Rebuild failed; the previous EPUB was kept.",
+        jobId: job.id,
+      });
+      setTrackedRebuildJobId(null);
+      if (novelId) {
+        void invalidateNovelData(novelId);
+      }
+      return;
+    }
+    if (job.status === "cancelled") {
+      setNotice({
+        tone: "danger",
+        text: "Rebuild cancelled; the previous EPUB was kept.",
+        jobId: job.id,
+      });
+      setTrackedRebuildJobId(null);
+    }
+  }, [trackedRebuildJob.data, trackedRebuildJobId, novelId, queryClient]);
 
   if (novel.isPending) {
     return (
@@ -206,6 +288,7 @@ export function NovelDetailPage() {
   const canDiff = supportsUpdateChecks(item);
   const total = item.chapter_count;
   const complete = item.counts.complete ?? 0;
+  const removed = item.counts.removed ?? 0;
   const failed = item.counts.failed ?? 0;
   const missing = total === null ? 0 : Math.max(0, total - complete);
   const busy = pending !== null;
@@ -214,7 +297,12 @@ export function NovelDetailPage() {
   const canDownload =
     !busy && (total === null || total === 0 || missing > 0 || failed > 0);
   const canRebuild = !busy && complete > 0;
-  const canOpen = !busy && Boolean(item.epub_path);
+  const canRebuildSelected = !busy && (complete > 0 || removed > 0);
+  const resolvedEpub = item.epub_path
+    ? resolveLibraryPath(paths.data?.library_root, item.epub_path)
+    : null;
+  const canOpen = !busy && Boolean(resolvedEpub);
+  const canSave = !busy && Boolean(resolvedEpub);
   const canReveal = !busy && Boolean(paths.data?.novels_root);
 
   async function invalidateNovelData(novelId: string) {
@@ -234,6 +322,7 @@ export function NovelDetailPage() {
     kind: ActionKind,
     label: string,
     action: () => Promise<{ id: string }>,
+    options: { trackRebuild?: boolean } = {},
   ) {
     if (busy) {
       return;
@@ -242,6 +331,9 @@ export function NovelDetailPage() {
     setNotice(null);
     try {
       const job = await action();
+      if (options.trackRebuild) {
+        setTrackedRebuildJobId(job.id);
+      }
       setNotice({
         tone: "success",
         text: `${label} queued.`,
@@ -300,6 +392,7 @@ export function NovelDetailPage() {
         setTrackedJobId(job.id);
         setNotice({ tone: "success", text: "Retry queued.", jobId: job.id });
       } else {
+        setTrackedRebuildJobId(job.id);
         setNotice({ tone: "success", text: "Rebuild queued.", jobId: job.id });
       }
       await invalidateNovelData(item.id);
@@ -310,14 +403,62 @@ export function NovelDetailPage() {
     }
   }
 
+  function openRebuildSelected() {
+    if (busy) {
+      return;
+    }
+    setRebuildError(null);
+    setRebuildSelectedOpen(true);
+  }
+
+  async function handleRebuildSelected(options: RebuildOptions) {
+    if (busy || rebuildSubmitting) {
+      return;
+    }
+    setRebuildSubmitting(true);
+    setRebuildError(null);
+    try {
+      const job = await rebuildNovel(item.id, options);
+      setRebuildSelectedOpen(false);
+      setTrackedRebuildJobId(job.id);
+      setNotice({ tone: "success", text: "Rebuild queued.", jobId: job.id });
+      await invalidateNovelData(item.id);
+    } catch (caught) {
+      setRebuildError(errorMessage(caught));
+    } finally {
+      setRebuildSubmitting(false);
+    }
+  }
+
   async function handleOpenEpub() {
-    if (!item.epub_path || busy) {
+    if (!resolvedEpub || busy) {
       return;
     }
     setPending("open");
     setNotice(null);
     try {
-      await openPath(item.epub_path);
+      await openPath(resolvedEpub);
+    } catch (caught) {
+      setNotice({ tone: "danger", text: errorMessage(caught) });
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function handleSaveCopy() {
+    if (!resolvedEpub || busy) {
+      return;
+    }
+    setPending("save");
+    setNotice(null);
+    try {
+      const destination = await saveEpubCopy(
+        resolvedEpub,
+        epubCopyName(resolvedEpub),
+      );
+      if (destination) {
+        setNotice({ tone: "success", text: `Saved a copy to ${destination}.` });
+      }
     } catch (caught) {
       setNotice({ tone: "danger", text: errorMessage(caught) });
     } finally {
@@ -414,13 +555,31 @@ export function NovelDetailPage() {
             <div>
               <dt>EPUB</dt>
               <dd title={item.epub_path ?? undefined}>
-                {item.epub_path
-                  ? `${fileName(item.epub_path)}${
-                      item.epub_updated_at
-                        ? ` · ${formatRelativeTime(item.epub_updated_at)}`
-                        : ""
-                    }`
-                  : "Not built yet"}
+                {item.epub_path ? (
+                  <span className="epub-facts">
+                    <span className="epub-facts-name">
+                      {fileName(item.epub_path)}
+                    </span>
+                    <span className="epub-facts-meta">
+                      {item.epub_size_bytes !== null
+                        ? formatBytes(item.epub_size_bytes)
+                        : "Size unknown"}
+                      {" · "}
+                      {item.epub_chapter_count !== null
+                        ? `${item.epub_chapter_count} ${pluralize(
+                            item.epub_chapter_count,
+                            "chapter",
+                          )}`
+                        : "Chapter count unknown"}
+                      {" · Built "}
+                      {item.epub_updated_at
+                        ? formatRelativeTime(item.epub_updated_at)
+                        : "time unknown"}
+                    </span>
+                  </span>
+                ) : (
+                  "Not built yet"
+                )}
               </dd>
             </div>
             <div>
@@ -518,14 +677,17 @@ export function NovelDetailPage() {
               type="button"
               className="button-secondary"
               onClick={() =>
-                void queueJob("rebuild", "Rebuild", () =>
-                  rebuildNovel(item.id, { build: true }),
+                void queueJob(
+                  "rebuild",
+                  "Rebuild",
+                  () => rebuildNovel(item.id, { build: true }),
+                  { trackRebuild: true },
                 )
               }
               disabled={!canRebuild}
               title={
                 canRebuild
-                  ? "Rebuild the EPUB from downloaded chapters."
+                  ? "Rebuild the EPUB from all complete and retained removed chapters."
                   : "Download at least one chapter before rebuilding."
               }
             >
@@ -534,7 +696,25 @@ export function NovelDetailPage() {
               ) : (
                 <Hammer aria-hidden="true" />
               )}
-              Rebuild
+              Rebuild EPUB
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={openRebuildSelected}
+              disabled={!canRebuildSelected}
+              title={
+                canRebuildSelected
+                  ? "Rebuild a chapter range or state into a new EPUB."
+                  : "No complete or retained removed chapters are available to rebuild."
+              }
+            >
+              {pending === "rebuild-selected" ? (
+                <LoaderCircle className="spin" aria-hidden="true" />
+              ) : (
+                <ListChecks aria-hidden="true" />
+              )}
+              Rebuild selected
             </button>
             <button
               type="button"
@@ -542,8 +722,8 @@ export function NovelDetailPage() {
               onClick={() => void handleOpenEpub()}
               disabled={!canOpen}
               title={
-                item.epub_path
-                  ? item.epub_path
+                resolvedEpub
+                  ? resolvedEpub
                   : "No EPUB has been built for this novel."
               }
             >
@@ -553,6 +733,24 @@ export function NovelDetailPage() {
                 <BookOpen aria-hidden="true" />
               )}
               Open EPUB
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => void handleSaveCopy()}
+              disabled={!canSave}
+              title={
+                canSave
+                  ? "Save a copy of the current EPUB using the system Save dialog."
+                  : "No EPUB has been built for this novel."
+              }
+            >
+              {pending === "save" ? (
+                <LoaderCircle className="spin" aria-hidden="true" />
+              ) : (
+                <Save aria-hidden="true" />
+              )}
+              Save a copy
             </button>
             <button
               type="button"
@@ -650,6 +848,22 @@ export function NovelDetailPage() {
         }}
         onRetryFailed={() => void handlePartialAction("retry")}
         onRebuildAnyway={() => void handlePartialAction("rebuild")}
+      />
+
+      <RebuildSelectedDialog
+        open={rebuildSelectedOpen}
+        novel={item}
+        busy={rebuildSubmitting}
+        error={rebuildError}
+        onOpenChange={(open) => {
+          if (!rebuildSubmitting) {
+            setRebuildSelectedOpen(open);
+            if (!open) {
+              setRebuildError(null);
+            }
+          }
+        }}
+        onConfirm={(options) => void handleRebuildSelected(options)}
       />
     </div>
   );
