@@ -1,0 +1,450 @@
+"""Durable single-worker job queue and the service job executor."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol, cast
+
+from manifest import ManifestStore
+from service.wndownloader_service.context import AppContext
+from service.wndownloader_service.core.engine import Engine, JobResult
+from service.wndownloader_service.core.errors import (
+    JobCancelled,
+    ServiceError,
+)
+from service.wndownloader_service.core.events import EventSink, JobEvent
+from service.wndownloader_service.core.protocol import SourceAdapter
+from service.wndownloader_service.core.types import NovelMetadata, SourceName
+from service.wndownloader_service.db import utc_now
+from service.wndownloader_service.models import JobRow, NovelRow
+from service.wndownloader_service.sources import create_adapter
+
+logger = logging.getLogger(__name__)
+
+TERMINAL_STATUSES = {"succeeded", "partial", "failed", "cancelled"}
+AdapterFactory = Callable[[str], SourceAdapter]
+
+
+@dataclass(frozen=True, slots=True)
+class JobExecution:
+    """The executor's terminal result before it is written to the queue."""
+
+    status: str = "succeeded"
+    result: dict[str, Any] = field(default_factory=dict)
+    message: str | None = None
+
+
+class JobExecutor(Protocol):
+    """A callable unit of work for one claimed job."""
+
+    def run(
+        self,
+        job: JobRow,
+        sink: EventSink,
+        cancel: Callable[[], bool],
+    ) -> JobExecution:
+        """Run ``job`` and return its terminal summary."""
+        ...
+
+
+class JobWorker:
+    """One background thread that serializes every queued job."""
+
+    def __init__(
+        self,
+        context: AppContext,
+        *,
+        executor: JobExecutor | None = None,
+        poll_interval: float = 0.25,
+    ) -> None:
+        self.context = context
+        self.executor = executor or ServiceJobExecutor(context)
+        self.poll_interval = max(0.01, poll_interval)
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def start(self) -> None:
+        """Start the worker thread once."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._wake.clear()
+            self._thread = threading.Thread(
+                target=self._loop,
+                name="wndownloader-worker",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        """Ask the worker to finish and wait for its thread."""
+        self._stop.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+            if thread.is_alive():
+                logger.warning("Job worker did not stop within %.1fs.", timeout)
+
+    def wake(self) -> None:
+        """Nudge an idle worker after an enqueue."""
+        self._wake.set()
+
+    def run_once(self) -> bool:
+        """Claim and run at most one job. Returns False when the queue is empty."""
+        job = self.context.jobs.claim_next()
+        if job is None:
+            return False
+        self._run_job(job)
+        return True
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                if self.run_once():
+                    continue
+            except Exception:
+                logger.exception("Job worker iteration failed.")
+                if self._stop.wait(self.poll_interval):
+                    break
+                continue
+            self._wake.wait(self.poll_interval)
+            self._wake.clear()
+
+    def _run_job(self, job: JobRow) -> None:
+        self.context.events.append(
+            "job_started",
+            novel_id=job.novel_id,
+            job_id=job.id,
+            data={"type": job.type},
+        )
+
+        def cancel() -> bool:
+            return self._stop.is_set() or self.context.jobs.is_cancel_requested(
+                job.id
+            )
+
+        def sink(event: JobEvent) -> None:
+            self._record_event(job, event)
+
+        try:
+            execution = self.executor.run(job, sink, cancel)
+        except JobCancelled:
+            self._finish(job, "cancelled", message="cancelled")
+        except ServiceError as exc:
+            self._finish(job, "failed", error=exc.to_dict(), message=exc.message)
+        except BaseException:
+            logger.exception("Job %s failed unexpectedly.", job.id)
+            self._finish(
+                job,
+                "failed",
+                error={
+                    "code": "internal_error",
+                    "message": "the job failed unexpectedly.",
+                    "retryable": True,
+                },
+                message="the job failed unexpectedly.",
+            )
+        else:
+            status = (
+                execution.status
+                if execution.status in TERMINAL_STATUSES
+                else "succeeded"
+            )
+            if status == "cancelled":
+                self._finish(job, status, message=execution.message)
+            else:
+                self._finish(
+                    job,
+                    status,
+                    result=execution.result,
+                    message=execution.message,
+                )
+
+    def _finish(
+        self,
+        job: JobRow,
+        status: str,
+        *,
+        result: dict[str, Any] | None = None,
+        error: dict[str, Any] | None = None,
+        message: str | None = None,
+    ) -> None:
+        self.context.jobs.finish(
+            job.id,
+            status,
+            result=result,
+            error=error,
+            message=message,
+        )
+        self.context.events.append(
+            "job_finished",
+            novel_id=job.novel_id,
+            job_id=job.id,
+            data={
+                "type": job.type,
+                "status": status,
+                "message": message,
+            },
+        )
+
+    def _record_event(self, job: JobRow, event: JobEvent) -> None:
+        data = dict(event.data)
+        data["sequence"] = event.sequence
+        level = "error" if event.event in {"chapter_failed", "job_failed"} else "info"
+        self.context.jobs.append_event(
+            job.id,
+            level=level,
+            message=event.event,
+            data=data,
+        )
+        if event.event == "job_progress":
+            total = int(event.data.get("total", 0))
+            completed = int(event.data.get("completed", 0))
+            self.context.jobs.update_progress(
+                job.id,
+                completed=completed,
+                total=total,
+                message=f"{completed}/{total} chapters",
+            )
+        self.context.events.append(
+            "job_event",
+            novel_id=job.novel_id,
+            job_id=job.id,
+            data={
+                "event": event.event,
+                "sequence": event.sequence,
+                "data": event.data,
+                "timestamp": event.timestamp,
+            },
+        )
+
+
+class ServiceJobExecutor:
+    """Run a queued job through the shared source adapters and engine."""
+
+    def __init__(
+        self,
+        context: AppContext,
+        *,
+        adapter_factory: AdapterFactory = create_adapter,
+    ) -> None:
+        self.context = context
+        self.adapter_factory = adapter_factory
+
+    def run(
+        self,
+        job: JobRow,
+        sink: EventSink,
+        cancel: Callable[[], bool],
+    ) -> JobExecution:
+        if job.novel_id is None:
+            raise ServiceError(
+                "job is not linked to a novel.",
+                details={"job_id": job.id},
+            )
+        novel = self.context.novels.require(job.novel_id)
+        payload = _payload(job)
+        if job.type == "metadata":
+            return self._refresh_metadata(novel)
+        if job.type not in {"check", "download", "update", "rebuild"}:
+            raise ServiceError(
+                "unsupported job type.",
+                details={"job_id": job.id, "type": job.type},
+            )
+
+        novel_dir = self.context.files.ensure_novel_dir(novel.id)
+        metadata = _metadata(novel)
+        engine = Engine(
+            library_root=self.context.files.library_root,
+            novel_dir=novel_dir,
+            job_id=job.id,
+            progress=sink,
+            cancel=cancel,
+            adapter_factory=self.adapter_factory,
+            cover_path=_absolute_cover(self.context, novel),
+        )
+        if job.type == "check":
+            result = engine.check_updates(
+                novel.source_url, source=novel.source
+            )
+        elif job.type == "download":
+            result = engine.download_selection(
+                novel.source_url,
+                source=novel.source,
+                start=int(payload.get("start", 1)),
+                max_chapters=_optional_int(payload.get("max_chapters")),
+                volumes=_optional_volumes(payload.get("volumes")),
+                include_locked=bool(payload.get("include_locked", False)),
+                force=bool(payload.get("force", False)),
+                build=bool(payload.get("build", True)),
+            )
+        elif job.type == "update":
+            result = engine.update_new(
+                novel.source_url,
+                source=novel.source,
+                build=bool(payload.get("build", True)),
+            )
+        else:
+            result = engine.rebuild(
+                metadata, build=bool(payload.get("build", True))
+            )
+
+        self._sync_chapters(novel)
+        self._store_epub(novel, result)
+        if job.type == "check":
+            self._record_check(novel, result)
+        return _execution(result)
+
+    def _refresh_metadata(self, novel: NovelRow) -> JobExecution:
+        adapter = self.adapter_factory(novel.source)
+        try:
+            metadata = adapter.fetch_metadata(novel.source_url)
+        finally:
+            adapter.close()
+        updated = self.context.novels.update(
+            novel.id,
+            title=metadata.title,
+            author=metadata.author,
+            description=metadata.description,
+            language=metadata.language,
+            cover_url=metadata.cover_url,
+            metadata_json=metadata.metadata,
+        )
+        return JobExecution(
+            result={
+                "title": metadata.title,
+                "author": metadata.author,
+                "updated": updated is not None,
+            }
+        )
+
+    def _sync_chapters(self, novel: NovelRow) -> None:
+        novel_dir = self.context.files.novel_dir(novel.id)
+        store = ManifestStore(
+            str(novel_dir),
+            source=novel.source,
+            source_novel_id=novel.source_novel_id,
+            source_url=novel.source_url,
+            title=novel.title,
+            author=novel.author,
+        )
+        self.context.chapters.sync_from_manifest(novel, store.manifest)
+
+    def _store_epub(self, novel: NovelRow, result: JobResult) -> None:
+        if not result.epub_path:
+            return
+        path = Path(result.epub_path)
+        if not self.context.files.is_inside(path):
+            logger.warning(
+                "Refusing to record an EPUB outside the library: %s", path
+            )
+            return
+        self.context.novels.set_epub(
+            novel.id, self.context.files.relative(path)
+        )
+
+    def _record_check(self, novel: NovelRow, result: JobResult) -> None:
+        diff = result.diff
+        status = (
+            "up_to_date"
+            if diff is not None and diff.up_to_date
+            else "updates_available"
+            if diff is not None
+            else novel.status
+        )
+        self.context.novels.record_check(
+            novel.id,
+            status=status,
+            checked_at=utc_now(),
+            next_check_at=novel.next_check_at,
+            result=diff.to_dict() if diff is not None else None,
+        )
+
+
+def _execution(result: JobResult) -> JobExecution:
+    status = {
+        "complete": "succeeded",
+        "partial": "partial",
+        "cancelled": "cancelled",
+        "up_to_date": "succeeded",
+    }.get(result.status, "succeeded")
+    payload: dict[str, Any] = {
+        "mode": result.mode,
+        "status": result.status,
+        "saved": result.saved,
+        "cached": result.cached,
+        "failed": result.failed,
+        "epub_path": result.epub_path,
+        "retained_epub": result.retained_epub,
+        "reason": result.reason,
+    }
+    if result.diff is not None:
+        payload["diff"] = result.diff.to_dict()
+    return JobExecution(status=status, result=payload, message=result.reason)
+
+
+def _metadata(novel: NovelRow) -> NovelMetadata:
+    metadata = _optional_json_object(novel.metadata_json)
+    return NovelMetadata(
+        source=cast(SourceName, novel.source),
+        source_novel_id=novel.source_novel_id,
+        source_url=novel.source_url,
+        title=novel.title,
+        author=novel.author,
+        description=novel.description,
+        cover_url=novel.cover_url,
+        language=novel.language,
+        slug=novel.slug,
+        metadata=metadata,
+    )
+
+
+def _payload(job: JobRow) -> dict[str, Any]:
+    return _optional_json_object(job.payload_json)
+
+
+def _optional_json_object(value: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _optional_int(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value)
+    return None
+
+
+def _optional_volumes(value: object) -> set[int] | None:
+    if not isinstance(value, list):
+        return None
+    return {int(item) for item in value}
+
+
+def _absolute_cover(context: AppContext, novel: NovelRow) -> str | None:
+    if not novel.cover_path:
+        return None
+    try:
+        path = context.files.resolve(novel.cover_path)
+    except Exception:
+        return None
+    return str(path) if path.is_file() else None

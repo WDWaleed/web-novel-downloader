@@ -153,10 +153,14 @@ class Engine:
         fast_mode: bool = False,
         max_gap: int = DEFAULT_MAX_GAP,
         sleep: Callable[[float], None] = time.sleep,
+        novel_dir: str | Path | None = None,
     ) -> None:
         if max_gap < 1:
             raise ValueError("max_gap must be at least 1")
         self.library_root = Path(library_root)
+        self._novel_dir_override = (
+            Path(novel_dir).resolve() if novel_dir is not None else None
+        )
         self.job_id = job_id
         self._progress = progress
         self._cancel = cancel
@@ -696,6 +700,8 @@ class Engine:
             )
 
     def _novel_dir(self, metadata: NovelMetadata) -> Path:
+        if self._novel_dir_override is not None:
+            return self._novel_dir_override
         slug = metadata.slug or slugify(metadata.title) or "novel"
         return (self.library_root / slug).resolve()
 

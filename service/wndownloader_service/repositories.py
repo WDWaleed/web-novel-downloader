@@ -20,6 +20,7 @@ from service.wndownloader_service.core.types import ChapterRef
 from service.wndownloader_service.db import Database, transaction, utc_now
 from service.wndownloader_service.models import (
     ChapterRow,
+    EventRow,
     IndexSync,
     JobEventRow,
     JobRow,
@@ -1031,6 +1032,72 @@ class JobRepository:
             cursor = connection.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             changed = cursor.rowcount
         return bool(changed)
+
+
+class EventRepository:
+    """Bounded, monotonically ordered service event stream."""
+
+    def __init__(self, database: Database, *, keep: int = 1000) -> None:
+        self.database = database
+        self.keep = max(1, keep)
+
+    def append(
+        self,
+        event_type: str,
+        *,
+        novel_id: str | None = None,
+        job_id: str | None = None,
+        data: Mapping[str, Any] | None = None,
+    ) -> EventRow:
+        timestamp = utc_now()
+        payload = _dump(dict(data or {}))
+        with closing(self.database.connect()) as connection:
+            with transaction(connection):
+                cursor = connection.execute(
+                    """
+                    INSERT INTO service_events(
+                        ts, type, novel_id, job_id, data_json
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (timestamp, event_type, novel_id, job_id, payload),
+                )
+                event_id = (
+                    int(cursor.lastrowid) if cursor.lastrowid is not None else 0
+                )
+                if event_id > self.keep:
+                    connection.execute(
+                        "DELETE FROM service_events WHERE id <= ?",
+                        (event_id - self.keep,),
+                    )
+        return EventRow(
+            id=event_id,
+            ts=timestamp,
+            type=event_type,
+            novel_id=novel_id,
+            job_id=job_id,
+            data_json=payload,
+        )
+
+    def events_after(
+        self, after_id: int = 0, *, limit: int = 200
+    ) -> list[EventRow]:
+        with closing(self.database.connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM service_events
+                WHERE id > ?
+                ORDER BY id ASC LIMIT ?
+                """,
+                (max(0, after_id), max(1, min(limit, 500))),
+            ).fetchall()
+        return [EventRow.from_row(row) for row in rows]
+
+    def latest_id(self) -> int:
+        with closing(self.database.connect()) as connection:
+            row = connection.execute(
+                "SELECT COALESCE(MAX(id), 0) FROM service_events"
+            ).fetchone()
+        return int(row[0]) if row is not None else 0
 
 
 class SettingsRepository:

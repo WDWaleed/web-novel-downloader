@@ -22,6 +22,7 @@ EXPECTED_TABLES = {
     "chapters",
     "jobs",
     "job_events",
+    "service_events",
     "settings",
 }
 EXPECTED_INDEXES = {
@@ -31,6 +32,9 @@ EXPECTED_INDEXES = {
     "idx_jobs_novel_created",
     "idx_novels_next_check",
     "idx_job_events_job_id",
+    "idx_service_events_ts",
+    "idx_service_events_novel",
+    "idx_service_events_job",
 }
 
 
@@ -95,7 +99,7 @@ class FreshDatabaseTests(DatabaseTestBase):
     def test_initialize_creates_every_table_and_index(self) -> None:
         version = self.database().initialize()
 
-        self.assertEqual(version, 1)
+        self.assertEqual(version, 2)
         self.assertTrue(EXPECTED_TABLES.issubset(self.table_names()))
         self.assertTrue(EXPECTED_INDEXES.issubset(self.index_names()))
 
@@ -117,9 +121,9 @@ class FreshDatabaseTests(DatabaseTestBase):
 
         reopened = self.database().initialize()
 
-        self.assertEqual(reopened, 1)
+        self.assertEqual(reopened, 2)
         self.assertEqual(self._migration_rows(), before)
-        self.assertEqual(self._migration_rows(), [1])
+        self.assertEqual(self._migration_rows(), [1, 2])
 
     def test_database_creates_its_parent_directory(self) -> None:
         nested = self.temp_dir / "one" / "two" / "library.db"
@@ -171,24 +175,18 @@ class ForeignKeyTests(DatabaseTestBase):
 
 
 class MigrationFailureTests(DatabaseTestBase):
-    def _migrations_copy(self, *, include_broken_second: bool) -> Path:
+    def _migrations_copy(self) -> Path:
         source = Path(__file__).resolve().parents[2] / "service" / "resources" / "migrations"
         target = self.temp_dir / "migrations"
         shutil.copytree(source, target)
-        if include_broken_second:
-            (target / "002_broken.sql").write_text(
-                "CREATE TABLE should_roll_back (id INTEGER PRIMARY KEY);\n"
-                "INSERT INTO missing_table(id) VALUES (1);\n",
-                encoding="utf-8",
-            )
         return target
 
     def test_failed_migration_rolls_back_schema_and_version(self) -> None:
-        migrations = self._migrations_copy(include_broken_second=False)
+        migrations = self._migrations_copy()
         database = Database(self.db_path, migrations_dir=migrations)
-        self.assertEqual(database.initialize(), 1)
+        self.assertEqual(database.initialize(), 2)
 
-        (migrations / "002_broken.sql").write_text(
+        (migrations / "003_broken.sql").write_text(
             "CREATE TABLE should_roll_back (id INTEGER PRIMARY KEY);\n"
             "INSERT INTO missing_table(id) VALUES (1);\n",
             encoding="utf-8",
@@ -196,18 +194,18 @@ class MigrationFailureTests(DatabaseTestBase):
         with self.assertRaises(MigrationError):
             Database(self.db_path, migrations_dir=migrations).initialize()
 
-        self.assertEqual(Database(self.db_path, migrations_dir=migrations).version(), 1)
+        self.assertEqual(Database(self.db_path, migrations_dir=migrations).version(), 2)
         self.assertNotIn("should_roll_back", self.table_names())
         with Database(self.db_path, migrations_dir=migrations).connect() as connection:
             count = connection.execute(
                 "SELECT COUNT(*) FROM schema_migrations"
             ).fetchone()[0]
-        self.assertEqual(count, 1)
+        self.assertEqual(count, 2)
 
     def test_backup_hook_runs_before_a_later_migration(self) -> None:
-        migrations = self._migrations_copy(include_broken_second=False)
+        migrations = self._migrations_copy()
         Database(self.db_path, migrations_dir=migrations).initialize()
-        (migrations / "002_add_note.sql").write_text(
+        (migrations / "003_add_note.sql").write_text(
             "CREATE TABLE note (id INTEGER PRIMARY KEY);\n", encoding="utf-8"
         )
         calls: list[tuple[Path, Path]] = []
@@ -220,13 +218,13 @@ class MigrationFailureTests(DatabaseTestBase):
             self.db_path, migrations_dir=migrations, backup_hook=hook
         ).initialize()
 
-        self.assertEqual(version, 2)
+        self.assertEqual(version, 3)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], self.db_path)
 
     def test_non_contiguous_migrations_are_rejected(self) -> None:
-        migrations = self._migrations_copy(include_broken_second=False)
-        (migrations / "003_gap.sql").write_text(
+        migrations = self._migrations_copy()
+        (migrations / "004_gap.sql").write_text(
             "CREATE TABLE gap (id INTEGER PRIMARY KEY);\n", encoding="utf-8"
         )
 
@@ -234,7 +232,7 @@ class MigrationFailureTests(DatabaseTestBase):
             discover_migrations(migrations)
 
     def test_a_newer_database_is_not_downgraded(self) -> None:
-        migrations = self._migrations_copy(include_broken_second=False)
+        migrations = self._migrations_copy()
         Database(self.db_path, migrations_dir=migrations).initialize()
         with Database(self.db_path, migrations_dir=migrations).connect() as connection:
             connection.execute("PRAGMA user_version = 9")

@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from service.wndownloader_service.api import library, system
+from service.wndownloader_service.api import jobs, library, system
 from service.wndownloader_service.api.deps import AdapterFactory
 from service.wndownloader_service.api.errors import register_error_handlers
 from service.wndownloader_service.api.middleware import RequestContextMiddleware
@@ -22,6 +22,7 @@ from service.wndownloader_service.config import ServiceConfig
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.db import Database
 from service.wndownloader_service.sources import create_adapter
+from service.wndownloader_service.worker import JobWorker
 
 CORS_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type", "X-Request-ID", "Range"]
@@ -41,15 +42,20 @@ def create_app(
     settings = config or ServiceConfig.from_env()
     context = AppContext.create(settings, database)
     bearer_token = settings.api_token if token is None else token
+    worker = JobWorker(context) if start_background else None
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         context.initialize()
+        if worker is not None:
+            worker.start()
         application.state.started = True
         try:
             yield
         finally:
             application.state.stopping = True
+            if worker is not None:
+                worker.stop()
             context.close()
             application.state.started = False
 
@@ -68,6 +74,7 @@ def create_app(
     app.state.stopping = False
     app.state.previews = previews if previews is not None else PreviewStore()
     app.state.adapter_factory = adapter_factory
+    app.state.worker = worker
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
@@ -81,6 +88,7 @@ def create_app(
     register_error_handlers(app)
     app.include_router(library.router)
     app.include_router(system.router)
+    app.include_router(jobs.router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

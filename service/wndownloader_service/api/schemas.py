@@ -11,7 +11,13 @@ from service.wndownloader_service.core.types import (
     NovelMetadata,
     SourceCapabilities,
 )
-from service.wndownloader_service.models import ChapterRow, JobRow, NovelRow
+from service.wndownloader_service.models import (
+    ChapterRow,
+    EventRow,
+    JobEventRow,
+    JobRow,
+    NovelRow,
+)
 
 NovelStatus = Literal["unknown", "up_to_date", "updates_available", "check_failed"]
 ChapterStateName = Literal[
@@ -314,6 +320,60 @@ class DeleteNovelOut(ApiModel):
     deleted: bool
     novel_id: str
     files_deleted: bool
+
+
+class JobEventOut(ApiModel):
+    id: int
+    ts: str
+    level: str
+    message: str
+    data: dict[str, Any]
+
+    @classmethod
+    def from_row(cls, row: JobEventRow) -> JobEventOut:
+        return cls(
+            id=row.id,
+            ts=row.ts,
+            level=row.level,
+            message=row.message,
+            data=_loads_object(row.data_json),
+        )
+
+
+class JobListOut(ApiModel):
+    items: list[JobOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class JobDetailOut(JobOut):
+    events: list[JobEventOut]
+
+
+class EventOut(ApiModel):
+    id: int
+    ts: str
+    type: str
+    novel_id: str | None
+    job_id: str | None
+    data: dict[str, Any]
+
+    @classmethod
+    def from_row(cls, row: EventRow) -> EventOut:
+        return cls(
+            id=row.id,
+            ts=row.ts,
+            type=row.type,
+            novel_id=row.novel_id,
+            job_id=row.job_id,
+            data=_loads_object(row.data_json),
+        )
+
+
+class EventListOut(ApiModel):
+    events: list[EventOut]
+    last_id: int
 
 
 class PathsOut(ApiModel):

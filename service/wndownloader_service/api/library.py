@@ -139,6 +139,11 @@ def add_novel(
         raise
     if preview is not None:
         previews.remove(preview.token)
+    context.events.append(
+        "library_changed",
+        novel_id=novel.id,
+        data={"action": "added", "title": novel.title},
+    )
     return _novel_out(context, novel, capabilities)
 
 
@@ -171,6 +176,11 @@ def patch_novel(
     updated = context.novels.update(novel_id, **fields)
     if updated is None:
         raise NotFoundError("novel not found.", details={"novel_id": novel_id})
+    context.events.append(
+        "library_changed",
+        novel_id=novel_id,
+        data={"action": "updated", "title": updated.title},
+    )
     return _novel_out(
         context, updated, _capabilities(adapter_factory, updated.source)
     )
@@ -183,7 +193,7 @@ def delete_novel(
     delete_files: Annotated[bool, Query()] = False,
 ) -> DeleteNovelOut:
     """Remove a novel row and optionally its library directory."""
-    context.novels.require(novel_id)
+    novel = context.novels.require(novel_id)
     context.novels.delete(novel_id)
     files_deleted = False
     if delete_files:
@@ -191,6 +201,11 @@ def delete_novel(
             files_deleted = context.files.delete_novel(novel_id)
         except FilesystemError:
             logger.exception("Could not delete files for novel %s", novel_id)
+    context.events.append(
+        "library_changed",
+        novel_id=novel_id,
+        data={"action": "deleted", "title": novel.title},
+    )
     return DeleteNovelOut(
         deleted=True, novel_id=novel_id, files_deleted=files_deleted
     )
@@ -422,4 +437,10 @@ def _enqueue(
             },
         )
     job = context.jobs.create(job_type, novel_id=novel.id, payload=payload)
+    context.events.append(
+        "job_queued",
+        novel_id=novel.id,
+        job_id=job.id,
+        data={"type": job_type},
+    )
     return JobOut.from_row(job)

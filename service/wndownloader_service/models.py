@@ -183,6 +183,29 @@ class JobEventRow:
 
 
 @dataclass(frozen=True, slots=True)
+class EventRow:
+    """One persisted service-level event."""
+
+    id: int
+    ts: str
+    type: str
+    novel_id: str | None
+    job_id: str | None
+    data_json: str
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> EventRow:
+        return cls(
+            id=int(row["id"]),
+            ts=str(row["ts"]),
+            type=str(row["type"]),
+            novel_id=_optional(row["novel_id"]),
+            job_id=_optional(row["job_id"]),
+            data_json=str(row["data_json"]),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class IndexSync:
     """The result of reconciling a remote chapter index with the database."""
 
