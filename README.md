@@ -55,7 +55,7 @@
 ## Project phases
 
 - **CLI v1.3.0:** Novelight, Fenrir Realm, and Royal Road downloads with manifest-validated resume, workflow enforcement, source-local pacing, shared browser/workflow layers, Pandoc EPUB output, machine-readable reports, update checks/delta downloads, and source-aware browser profile commands. The CLI remains the reference implementation and compatibility entry point; `scraper.py` and the flags documented below are the stable contract.
-- **v2.0.0-alpha.2 (current):** SQLite library, authenticated loopback API, durable job queue, live event stream, and daily update checks with a background scheduler. The service stores `library.db` and novel files under `%LOCALAPPDATA%\WNDownloader`; the CLI and all three source adapters are unchanged. The Tauri desktop shell arrives in `v2.0.0-beta.1`.
+- **v2.0.0-beta.1 (current):** Feature-complete desktop: the Tauri 2 shell with its supervised Python sidecar, and the React UI for the library, add-novel preview, novel detail and virtualized chapter list, metadata/cover/update settings, Activity with live job progress, update checks and badges, one-click delta updates, EPUB rebuild/open/reveal, and cancellation/retry/recovery. The SQLite library and authenticated loopback API store `library.db` and novel files under `%LOCALAPPDATA%\WNDownloader`; the CLI and all three source adapters are unchanged. Packaging, the bundled service, installer, and auto-update arrive in `v2.0.0-rc.1`.
 - **v2.0.0:** Ship the local-first Tauri 2 desktop app, FastAPI service, and SQLite library with auto-update.
 - The detailed desktop plan and audit findings are local-only planning documents (`docs/tauri_implementation.md`, `docs/findings/`) and are not published with the repository.
 

@@ -1,6 +1,6 @@
 [package]
 name = "wndownloader-desktop"
-version = "2.0.0-alpha.2"
+version = "2.0.0-beta.1"
 description = "WNDownloader desktop shell"
 authors = ["WDWaleed"]
 edition = "2024"
