@@ -6,8 +6,10 @@ import { BrowserProvisioningPrompt } from "../components/BrowserProvisioningProm
 import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import { Sidebar } from "../components/Sidebar";
 import { TopBar } from "../components/TopBar";
+import { UpdateAvailableDialog } from "../components/UpdateAvailableDialog";
 import { ServiceGate } from "./ServiceGate";
 import { useServiceStatusContext } from "./service-context";
+import { AppUpdateProvider } from "./update-context";
 
 export function AppShell() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -15,7 +17,8 @@ export function AppShell() {
   const { bridgeError } = useServiceStatusContext();
 
   return (
-    <Tooltip.Provider delayDuration={350}>
+    <AppUpdateProvider>
+      <Tooltip.Provider delayDuration={350}>
       <a
         className="skip-link"
         href="#main-content"
@@ -54,6 +57,8 @@ export function AppShell() {
         onOpenChange={setShortcutsOpen}
         returnFocusRef={shortcutsTriggerRef}
       />
-    </Tooltip.Provider>
+      <UpdateAvailableDialog />
+      </Tooltip.Provider>
+    </AppUpdateProvider>
   );
 }

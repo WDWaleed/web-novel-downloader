@@ -29,10 +29,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "createUpdaterArtifacts": false,
+    "targets": [
+      "nsis"
+    ],
+    "createUpdaterArtifacts": true,
     "publisher": "WNDownloader",
     "copyright": "Copyright (c) WDWaleed",
+    "licenseFile": "../../LICENSE",
     "category": "Utility",
     "shortDescription": "Local web-novel library and EPUB downloader",
     "icon": [
@@ -43,7 +46,9 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../service/resources/migrations/": "service/migrations/"
+      "../../service/resources/migrations/": "service/migrations/",
+      "resources/service": "service",
+      "resources/pandoc": "pandoc"
     },
     "windows": {
       "webviewInstallMode": {
@@ -51,14 +56,27 @@
         "silent": true
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "startMenuFolder": "WNDownloader",
+        "languages": [
+          "English"
+        ],
+        "displayLanguageSelector": false
       }
     }
   },
   "plugins": {
     "updater": {
-      "endpoints": [],
-      "pubkey": ""
+      "endpoints": [
+        "https://github.com/WDWaleed/web-novel-downloader/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJBNzc1OTQ0NjA5RUVFNUYKUldSZjdwNWdSRmwzdXJ4TmtpUXFuU3owNTdyQjNzM3p5MGNzNUh1ZFhHaEtiVkozVmNCOWZMeUgK",
+      "windows": {
+        "installMode": "passive"
+      },
+      "requireSignedVersion": true
     }
   }
 }

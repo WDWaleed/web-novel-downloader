@@ -40,6 +40,8 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
+base64 = "0.23"
+minisign-verify = "0.3"
 tempfile = "3"
 
 

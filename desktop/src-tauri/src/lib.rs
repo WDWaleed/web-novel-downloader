@@ -2,6 +2,7 @@ mod logging;
 mod os;
 mod paths;
 mod service;
+mod updater;
 
 use std::sync::Arc;
 
@@ -33,8 +34,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build());
 
-    // The updater stays inert in development; M10.3 supplies the endpoint and
-    // public key, and the updater capability is added with the release flow.
+    // The updater plugin is only registered in release builds; the commands in
+    // `updater.rs` report `unavailable` in development builds.
     #[cfg(not(debug_assertions))]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -47,7 +48,9 @@ pub fn run() {
             restart_service,
             os::open_path,
             os::reveal_path,
-            os::save_epub_copy
+            os::save_epub_copy,
+            updater::check_for_update,
+            updater::install_update
         ])
         .setup(|app| {
             let paths = paths::AppPaths::resolve().map_err(std::io::Error::other)?;
@@ -64,11 +67,13 @@ pub fn run() {
                 paths.log_dir.display()
             );
 
+            let update_manager = updater::UpdateManager::new(&paths.data_dir);
             let manager = Arc::new(
                 ServiceManager::new(app.handle().clone(), paths, log)
                     .map_err(std::io::Error::other)?,
             );
             app.manage(Arc::clone(&manager));
+            app.manage(update_manager);
             manager.start();
             Ok(())
         })

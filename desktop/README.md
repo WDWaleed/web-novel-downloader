@@ -86,8 +86,30 @@ unchanged after regeneration.
   screen uses it.
 - Tauri commands are limited to service lifecycle, paths, diagnostics, updater,
   and OS integration. The renderer never opens the database or chapter files.
-- The updater plugin is inert in development and has no endpoint or public key
-  until M10.3.
+- The updater plugin is registered only in release builds. `tauri.conf.json`
+  points at the GitHub Releases `latest.json` and carries the public key; the
+  private signing key is never committed (keep it in `src-tauri/.tauri/`, which
+  is gitignored, or in CI secrets).
+
+## Signed desktop builds
+
+`bundle.createUpdaterArtifacts` is enabled, so a release build signs the NSIS
+installer and writes a `.sig` next to it:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = "<path to the updater private key>"
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+npm --prefix desktop run tauri build
+python scripts/generate_latest_json.py --notes-file notes.md `
+  --signature desktop/src-tauri/target/release/bundle/nsis/WNDownloader_<version>_x64-setup.exe.sig `
+  --artifact desktop/src-tauri/target/release/bundle/nsis/WNDownloader_<version>_x64-setup.exe `
+  --output latest.json
+```
+
+`tauri build` embeds the app version in the signature trusted comment, which
+`requireSignedVersion` checks before installing. Launch checks are throttled to
+once per 24 hours in the shell (`update-check.json` in the data directory);
+manual checks from Settings always run.
 
 ## Manual smoke check
 

@@ -76,6 +76,7 @@ desktop/dist/
 desktop/src-tauri/target/
 desktop/src-tauri/resources/service/
 desktop/src-tauri/resources/pandoc/
+desktop/src-tauri/.tauri/
 desktop/src-tauri/gen/schemas/
 desktop/coverage/
 desktop/.vite/

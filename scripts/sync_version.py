@@ -17,7 +17,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE_INIT = Path("service/wndownloader_service/__init__.py")
+RELEASE_WORKFLOW = Path(".github/workflows/desktop-release.yml")
+RELEASE_REPO = "WDWaleed/web-novel-downloader"
+REQUIRED_PLATFORM = "windows-x86_64"
 _VERSION_PATTERN = re.compile(r'^\s*__version__\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
+def normalize_version(version: str) -> str:
+    """Strip a leading ``v`` from a release tag or version."""
+    return version[1:] if version.startswith("v") else version
+
+
+def release_tag(version: str) -> str:
+    """Return the GitHub Release tag for a project version."""
+    return f"v{normalize_version(version)}"
 
 
 def read_pyproject_version(root: Path) -> str:
@@ -80,12 +93,88 @@ def find_mismatches(root: Path = ROOT) -> list[str]:
     ]
 
 
+def check_latest_json(
+    path: Path, expected_version: str, repo: str = RELEASE_REPO
+) -> list[str]:
+    """Validate a generated updater ``latest.json`` against the project version."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return [f"{path} could not be read: {error}"]
+    if not isinstance(data, dict):
+        return [f"{path} must contain a JSON object"]
+
+    errors: list[str] = []
+    expected = normalize_version(expected_version)
+    version = data.get("version")
+    if version != expected:
+        errors.append(f"{path} declares version {version!r}, expected {expected!r}")
+    if not isinstance(data.get("notes"), str):
+        errors.append(f"{path} is missing the release notes")
+    pub_date = data.get("pub_date")
+    if not isinstance(pub_date, str) or not pub_date.strip():
+        errors.append(f"{path} is missing pub_date")
+    platforms = data.get("platforms")
+    if not isinstance(platforms, dict):
+        errors.append(f"{path} is missing the platforms object")
+        return errors
+    entry = platforms.get(REQUIRED_PLATFORM)
+    if not isinstance(entry, dict):
+        errors.append(f"{path} is missing the {REQUIRED_PLATFORM} platform entry")
+        return errors
+    signature = entry.get("signature")
+    if not isinstance(signature, str) or not signature.strip():
+        errors.append(f"{path} has no signature for {REQUIRED_PLATFORM}")
+    url = entry.get("url")
+    tag = release_tag(expected)
+    if not isinstance(url, str) or not url.startswith("https://"):
+        errors.append(f"{path} has an invalid download URL for {REQUIRED_PLATFORM}")
+    elif f"/{tag}/" not in url:
+        errors.append(f"{path} download URL does not reference release tag {tag}")
+    return errors
+
+
+def check_release_workflow(root: Path, expected_version: str) -> list[str]:
+    """Validate the desktop release workflow once it exists (M10.4)."""
+    path = root / RELEASE_WORKFLOW
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    if "scripts/sync_version.py" not in text or "--check" not in text:
+        errors.append(f"{RELEASE_WORKFLOW} must run scripts/sync_version.py --check")
+    if "--latest-json" not in text:
+        errors.append(
+            f"{RELEASE_WORKFLOW} must validate the generated latest.json with --latest-json"
+        )
+    if "generate_latest_json.py" not in text:
+        errors.append(
+            f"{RELEASE_WORKFLOW} must generate latest.json with scripts/generate_latest_json.py"
+        )
+    if (
+        release_tag(expected_version) not in text
+        and "github.ref_name" not in text
+        and "GITHUB_REF_NAME" not in text
+    ):
+        errors.append(
+            f"{RELEASE_WORKFLOW} must derive the release tag from the pushed tag "
+            f"({release_tag(expected_version)})"
+        )
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check",
         action="store_true",
         help="Fail when any manifest disagrees with pyproject.toml",
+    )
+    parser.add_argument(
+        "--latest-json",
+        type=Path,
+        default=None,
+        help="Also validate a generated updater latest.json manifest",
     )
     args = parser.parse_args(argv)
 
@@ -96,16 +185,22 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for path, version in versions.items():
         print(f"{version:>16}  {path}")
-    if not args.check:
-        return 0
 
-    errors = find_mismatches()
+    expected = versions["pyproject.toml"]
+    errors: list[str] = []
+    if args.check:
+        errors += find_mismatches()
+        errors += check_release_workflow(ROOT, expected)
+    if args.latest_json is not None:
+        errors += check_latest_json(args.latest_json, expected)
     if errors:
-        print("\nVersion mismatch:", file=sys.stderr)
+        print("\nVersion check failed:", file=sys.stderr)
         for mismatch in errors:
             print(f"  - {mismatch}", file=sys.stderr)
         return 1
-    print(f"version check passed: {versions['pyproject.toml']}")
+    if not args.check:
+        return 0
+    print(f"version check passed: {expected}")
     return 0
 
 

@@ -2,6 +2,7 @@ import { Moon, RefreshCw, Sun } from "lucide-react";
 import { useState } from "react";
 
 import { useServiceStatusContext } from "../app/service-context";
+import { AppUpdatePanel } from "../components/AppUpdatePanel";
 import { BrowserProfilesPanel } from "../components/BrowserProfilesPanel";
 import { DiagnosticsActions } from "../components/DiagnosticsActions";
 import { RuntimeDiagnosticsPanel } from "../components/RuntimeDiagnosticsPanel";
@@ -121,6 +122,8 @@ export function SettingsPage() {
             <DiagnosticsActions logPath={status.logPath} />
           ) : null}
         </section>
+
+        <AppUpdatePanel />
 
         <RuntimeDiagnosticsPanel />
 
