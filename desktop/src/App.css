@@ -55,3 +55,55 @@ h1 {
   font-size: 1.05rem;
   line-height: 1.65;
 }
+
+.service-card {
+  margin-top: 1.25rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 0.9rem;
+  background: rgba(15, 23, 42, 0.7);
+}
+
+.service-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.status-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 999px;
+  background: #64748b;
+  box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.18);
+}
+
+.status-dot--ready {
+  background: #2dd4bf;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.2);
+}
+
+.status-dot--failed {
+  background: #fb7185;
+  box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.2);
+}
+
+.status-dot--pending {
+  background: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.2);
+}
+
+.service-meta,
+.service-error {
+  margin: 0.55rem 0 0;
+  color: #94a3b8;
+  font-size: 0.85rem;
+}
+
+.service-error {
+  color: #fda4af;
+}
+
+code {
+  color: #e2e8f0;
+}
