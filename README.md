@@ -239,7 +239,7 @@ python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-w
 
 #### Resume an Interrupted Download
 
-Cached chapters are automatically detected on disk and skipped:
+Cached chapters are detected through `manifest.json` and skipped only when the recorded source chapter ID, byte size, and SHA-256 all match; truncated, stale, or reordered files are re-downloaded instead of compiled:
 
 ```powershell
 python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you"

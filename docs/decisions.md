@@ -309,3 +309,73 @@
 - FF-03, FF-04, FF-06, FF-07, runtime library relocation, legacy `output/` import, tray/notifications, and backup/restore remain deferred to v2.1+.
 - `v1.1.2` is not tagged; the ISS-13 fix rides in `v1.2.0`.
 - No plan deviations beyond the `gh` path correction were found at M0 close-out.
+
+## 2027-01-20 - M1 close-out
+
+### Manifest identity and cache validity (ISS-01)
+
+- `manifest.json` is versioned per novel and keyed by the source chapter ID: Novelight chapter ID, Royal Road chapter ID, or Fenrir sequential chapter number. Positional `chapter_XXXX.html` names remain the EPUB ordering mechanism; they are not the identity.
+- A cached chapter is valid only when its record matches the current source/novel identity and has `state == "complete"`, the recorded byte size, and the recorded SHA-256. Truncated, mismatched, or stale files are re-downloaded instead of compiled.
+- Chapter HTML is written to a temporary sibling and committed with `os.replace()`; a record becomes `complete` only after the replace succeeds. The manifest itself is written atomically.
+- Novelight resolves ordinals against the full chapter index so `--include-locked` and `--volumes` cannot shift a cached file onto another chapter. Royal Road reconciles TOC reorders with a two-phase staged move that preserves cached files.
+- Library-scope EPUBs still compile every saved chapter file in positional order; the manifest governs cache validity and identity, not the file enumeration.
+
+### Workflow capabilities and EPUB scope (ISS-02, ISS-03, ISS-07, ISS-08, ISS-09)
+
+| Capability | Novelight | Fenrir Realm | Royal Road |
+| --- | --- | --- | --- |
+| `--build-only` | Yes | Yes | Yes |
+| `--list-only` | Yes | No (use `--info`) | Yes |
+| `--volumes` | Yes | No | No |
+| `--include-locked` | Yes | No | No |
+| `--start-chapter` | Yes | Yes | Yes |
+| `--max-chapters` | Yes | Yes | Yes |
+
+- Unsupported combinations fail in `validate_workflow()` before any network or browser work.
+- Build-only is a true offline rebuild: no metadata, cover, index, or chapter fetches. Metadata priority is explicit CLI values, then `manifest.json`, then source defaults; if no title resolves, the run requires `--title`/`--author` instead of borrowing another novel's metadata. An existing cover file is reused unless `--cover` is passed.
+- `--epub-scope selected|library`: normal filtered runs compile only the chapters selected and saved by that run; build-only defaults to `library`; background/service updates use `library`; an explicit `selected` with build-only is rejected.
+- `--start-chapter` must be at least 1, `--max-chapters` must be 0 (all) or positive, and every `--volumes` token must be a positive integer. A custom Novelight `--book-id` without `--url` requires explicit metadata and a non-default `--first-chapter-id`; `--info --book-id` uses the requested book.
+- Tests: `tests/test_workflow.py`, `tests/test_adapter_contracts.py`.
+
+### Fenrir correctness (ISS-04, ISS-05, ISS-10, ISS-11)
+
+- Fenrir resolves source-local pacing inside the adapter: `1.5s`/`0.5s` normally, `0.1s`/`0.05s` with `--fast`; explicit `--delay`/`--jitter` always win.
+- Parse and save failures are inside the per-chapter handler: the adapter records an Error row with the chapter URL and continues to the next chapter.
+- The no-`<p>` fallback HTML-escapes decoded text, matching the Royal Road parser.
+- Generic `404`/not-found pages are transient gaps, not end-of-series signals. `MAX_GAP` advances and later chapters are still fetched; only an explicit end marker stops the run.
+
+### Source-aware cover fallback (ISS-06)
+
+- `download_cover_image()` accepts an optional source `browser_context`, and shared code no longer imports `fenrirealm.fetcher._context`. Royal Road passes its active persistent context; Fenrir passes its active context explicitly.
+- The Playwright path runs only after an HTTP 403 or an HTTP 200 HTML challenge. Cache hits, other HTTP failures, and network errors stay requests-only, and cover failures remain non-fatal warnings.
+
+### Adapter contract suite (IMP-05)
+
+- `tests/test_adapter_contracts.py` adds 8 offline tests with a table-driven matrix over Novelight, Fenrir Realm, and Royal Road: build-only, list-only, per-chapter error continuation, source-local pacing defaults, empty selection, and manifest cache identity.
+- The suite uses patched adapter modules and fixtures only. The CLI subprocess cases cover `--help` exit 0 and unsupported flag combinations exiting 2 without a traceback.
+- Fenrir has no index selection, so its empty-selection case fetches the start URL once to discover the explicit end marker; it saves and builds nothing.
+
+### Regression coverage confirmation
+
+| Issue | Offline regression coverage |
+| --- | --- |
+| ISS-01 | `test_manifest.py` (`TestManifestValidation`, `TestSyncIndex`, `TestChapterWritePath`); `test_chapter_identity.py` (`TestNovelightStableIdentity`, `TestRoyalRoadReorder`); `test_adapter_contracts.py::TestCacheIdentityContract` |
+| ISS-02 | `test_workflow.py` (`TestBuildOnly`, `TestListOnly`, `TestFenrirListOnly`, `TestCapabilityValidation`); `test_adapter_contracts.py` (`TestBuildOnlyContract`, `TestListOnlyContract`, CLI subprocess) |
+| ISS-03 | `test_workflow.py::TestEpubScope`; `test_adapter_contracts.py::TestBuildOnlyContract` |
+| ISS-04 | `test_fenrirealm_scraper.py` (`TestFenrirPacing`, `TestFenrirPacingInLoop`); `test_adapter_contracts.py::TestPacingContract` |
+| ISS-05 | `test_fenrirealm_scraper.py::TestFenrirErrorContainment`; `test_adapter_contracts.py::TestErrorContinuationContract` |
+| ISS-06 | `test_fetcher.py` (403/HTML-challenge browser-context cases); `test_royalroad_scraper.py::TestRoyalRoadOrchestrator.test_cover_download_uses_active_royalroad_browser_context` |
+| ISS-07 | `test_workflow.py::TestCapabilityValidation.test_start_and_volume_tokens_are_validated` and `.test_non_novelight_volumes_are_rejected`; CLI subprocess invalid-volume case |
+| ISS-08 | `test_workflow.py::TestCapabilityValidation.test_custom_book_id_requires_explicit_metadata` and `.test_custom_book_id_info_uses_the_requested_book` |
+| ISS-09 | `test_workflow.py::TestCapabilityValidation.test_start_and_volume_tokens_are_validated`; CLI subprocess `--start-chapter 0` case |
+| ISS-10 | `test_fenrirealm_parser.py::TestFenrirRealmParser.test_no_paragraph_fallback_escapes_html` |
+| ISS-11 | `test_fenrirealm_parser.py::TestFenrirRealmParser.test_is_end_of_series_false_on_generic_404` and related end-marker cases; `test_fenrirealm_scraper.py::TestFenrirGapHandling` |
+| ISS-12 | `test_epub_builder.py::TestEpubBuilder.test_save_chapter_file_escapes_title_and_next_url` and `.test_save_chapter_file_escapes_volume_nested_title` |
+| ISS-13 | `test_royalroad_parser.py::TestRoyalRoadWatermarkCleaning`; `test_clean_royalroad_watermarks.py::TestCleanRoyalRoadWatermarksScript`; `test_watermark_batch.py` remains the opt-in live audit |
+
+- Final M1 evidence: `.venv\Scripts\python.exe -m unittest` -> **290 tests, 1 skipped, OK**. The skip is the live Novelight watermark audit; the default suite makes no live site or browser requests.
+
+### Deviations
+
+- No deviations from the M1 plan beyond the documented Fenrir empty-selection nuance (one start-URL fetch to detect the end marker) and the existing source-local pacing split (Novelight `0.5s`/`0.2s`; Fenrir and Royal Road `1.5s`/`0.5s`).
+- `v1.1.2` remains untagged; the ISS-13 watermark fix ships in `v1.2.0` after M2.7.
