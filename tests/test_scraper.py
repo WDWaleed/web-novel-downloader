@@ -80,8 +80,8 @@ class TestScraper(unittest.TestCase):
 
     def test_parse_arguments_defaults(self):
         args = parse_arguments([])
-        self.assertEqual(args.delay, 0.5)
-        self.assertEqual(args.jitter, 0.2)
+        self.assertIsNone(args.delay)
+        self.assertIsNone(args.jitter)
         self.assertFalse(args.fast)
         self.assertIsNone(args.title)
         self.assertIsNone(args.author)
@@ -111,14 +111,14 @@ class TestScraper(unittest.TestCase):
     def test_parse_arguments_fast_mode(self):
         args = parse_arguments(["--fast"])
         self.assertTrue(args.fast)
-        self.assertEqual(args.delay, 0.1)
-        self.assertEqual(args.jitter, 0.05)
+        self.assertIsNone(args.delay)
+        self.assertIsNone(args.jitter)
 
     def test_parse_arguments_fast_mode_override(self):
         args = parse_arguments(["--fast", "--delay", "0.0"])
         self.assertTrue(args.fast)
         self.assertEqual(args.delay, 0.0)
-        self.assertEqual(args.jitter, 0.05)
+        self.assertIsNone(args.jitter)
 
     @patch("scraper.fetch_chapter_index")
     @patch("scraper.fetch_json")

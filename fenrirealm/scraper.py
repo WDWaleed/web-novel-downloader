@@ -56,11 +56,12 @@ from fenrirealm.parser import is_end_of_series, parse_fenrirealm_chapter
 from fetcher import download_cover_image, sleep_with_jitter  # reuse existing rate-limiter
 from manifest import ManifestStore
 from results import ChapterResult, DownloadStatus, RunReport, render_status
-from utils import extract_novel_slug, resolve_output_dir, slugify
 from workflow import (
+    EpubMetadata,
+    finalize_epub,
     prepare_library,
-    resolve_epub_scope,
-    select_epub_files,
+    resolve_cover,
+    resolve_run_context,
 )
 
 console = Console(highlight=False, legacy_windows=False)
@@ -109,61 +110,6 @@ def _is_chapter_cached(
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
-def _compile_epub(
-    args: argparse.Namespace,
-    *,
-    chapters_dir: str,
-    selected_files: list[str],
-    lang: str,
-    cover_image_path: str | None,
-) -> None:
-    """Compile the EPUB for the resolved scope and print the result panel."""
-    if getattr(args, "no_epub", False):
-        logger.info("Skipping EPUB creation (--no-epub specified).")
-        return
-
-    epub_scope = resolve_epub_scope(args)
-    saved_files = select_epub_files(epub_scope, chapters_dir, selected_files)
-    if not saved_files:
-        logger.warning(
-            "No chapter files found for EPUB scope %r in %s. EPUB cannot be created.",
-            epub_scope,
-            chapters_dir,
-        )
-        return
-
-    logger.info("Found %d saved chapter file(s). Generating EPUB...", len(saved_files))
-    try:
-        with console.status("[bold green]Compiling EPUB with Pandoc...[/bold green]", spinner="dots"):
-            epub_path = build_epub(
-                chapter_files=saved_files,
-                output_dir=args.output_dir,
-                epub_filename=args.epub_filename,
-                book_title=args.title,
-                book_author=args.author,
-                book_language=lang,
-                cover_image=cover_image_path,
-                css_file=getattr(args, "css", None),
-                use_volumes=False,
-            )
-
-        console.print()
-        console.print(
-            Panel(
-                f"[bold green]EPUB created successfully![/bold green]\n\n"
-                f"[dim]Location :[/dim]  [cyan]{epub_path}[/cyan]\n"
-                f"[dim]Chapters :[/dim]  [yellow]{len(saved_files)}[/yellow]",
-                title="[bold green]SUCCESS[/bold green]",
-                border_style="green",
-                padding=(1, 4),
-            )
-        )
-        console.print()
-    except Exception as exc:
-        logger.error("Failed to build EPUB: %s", exc)
-        raise
-
-
 def scrape_fenrirealm(args: argparse.Namespace) -> None:
     """Fenrir Realm download orchestrator — called from scraper.py when --source=fenrirealm."""
     if getattr(args, "list_only", False):
@@ -199,36 +145,36 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
             )
         )
         console.print()
-        _compile_epub(
+        finalize_epub(
             args,
-            chapters_dir=chapters_dir,
-            selected_files=[],
-            lang=lang,
-            cover_image_path=getattr(args, "cover", None),
+            chapters_dir,
+            metadata=EpubMetadata(
+                title=args.title,
+                author=args.author,
+                filename=args.epub_filename,
+                language=lang,
+                cover_image=getattr(args, "cover", None),
+            ),
+            build=build_epub,
+            console=console,
         )
         return
 
-    slug = extract_novel_slug(
-        url=getattr(args, "url", None),
-        title=getattr(args, "title", None),
+    context = resolve_run_context(
+        args,
+        source="fenrirealm",
         default_slug=SERIES_SLUG,
+        default_title=SERIES_TITLE,
+        default_author=SERIES_AUTHOR,
+        url=getattr(args, "url", None),
     )
-    args.output_dir = resolve_output_dir(getattr(args, "output_dir", None), slug)
-
-    if getattr(args, "title", None) is None:
-        args.title = SERIES_TITLE
-    if getattr(args, "author", None) is None:
-        args.author = SERIES_AUTHOR
-    if getattr(args, "epub_filename", None) is None:
-        args.epub_filename = f"{slugify(args.title)}.epub"
-
-    chapters_dir = os.path.join(args.output_dir, "chapters")
+    chapters_dir = context.chapters_dir
     os.makedirs(chapters_dir, exist_ok=True)
 
     manifest = ManifestStore(
         args.output_dir,
         source="fenrirealm",
-        source_novel_id=slug,
+        source_novel_id=context.slug,
         source_url=getattr(args, "url", None)
         or f"{BASE_URL}/series/{SERIES_SLUG}",
         title=args.title or "",
@@ -262,23 +208,13 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
             except Exception as exc:
                 logger.debug("Could not fetch Fenrir Realm series info for cover: %s", exc)
 
-        if cover_url:
-            try:
-                cover_image_path = download_cover_image(
-                    cover_url=cover_url,
-                    dest_dir=args.output_dir,
-                    force=force,
-                    browser_context=get_active_context(),
-                )
-            except Exception as exc:
-                logger.warning("Failed to download cover image: %s", exc)
-
-        if not cover_image_path:
-            for cand in ("cover.jpg", "cover.jpeg", "cover.png", "cover.webp"):
-                cand_path = os.path.join(args.output_dir, cand)
-                if os.path.isfile(cand_path) and os.path.getsize(cand_path) > 0:
-                    cover_image_path = cand_path
-                    break
+        cover_image_path = resolve_cover(
+            args,
+            source="Fenrir Realm",
+            cover_url=cover_url,
+            download=download_cover_image,
+            browser_context=get_active_context(),
+        )
 
     console.print()
     console.print(
@@ -483,12 +419,20 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
         console.print()
         console.print(_build_summary_table(report.chapters))
 
-    # EPUB phase (reuses existing pipeline)
-    _compile_epub(
+    # EPUB phase (shared finalizer)
+    finalize_epub(
         args,
-        chapters_dir=chapters_dir,
+        chapters_dir,
         selected_files=selected_files,
-        lang=lang,
-        cover_image_path=cover_image_path,
+        metadata=EpubMetadata(
+            title=args.title,
+            author=args.author,
+            filename=args.epub_filename,
+            language=lang,
+            cover_image=cover_image_path,
+            css_file=getattr(args, "css", None),
+        ),
+        build=build_epub,
+        console=console,
     )
 

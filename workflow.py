@@ -7,12 +7,22 @@ unsupported combination fails fast instead of after a partial download.
 
 from __future__ import annotations
 
+import logging
 import os
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from rich.console import Console
+from rich.panel import Panel
 
 import config
-from epub_builder import get_saved_chapter_files
+import source_config
+from epub_builder import build_epub, get_saved_chapter_files
 from manifest import NovelManifest, load_manifest
 from utils import extract_novel_slug, resolve_output_dir, slugify
+
+logger = logging.getLogger(__name__)
 
 EPUB_SCOPE_SELECTED = "selected"
 EPUB_SCOPE_LIBRARY = "library"
@@ -23,30 +33,8 @@ EPUB_SCOPES = (EPUB_SCOPE_SELECTED, EPUB_SCOPE_LIBRARY)
 SERVICE_EPUB_SCOPE = EPUB_SCOPE_LIBRARY
 
 SOURCE_CAPABILITIES: dict[str, dict[str, bool]] = {
-    "novelight": {
-        "build_only": True,
-        "list_only": True,
-        "volumes": True,
-        "free_only": True,
-        "start": True,
-        "max": True,
-    },
-    "fenrirealm": {
-        "build_only": True,
-        "list_only": False,
-        "volumes": False,
-        "free_only": False,
-        "start": True,
-        "max": True,
-    },
-    "royalroad": {
-        "build_only": True,
-        "list_only": True,
-        "volumes": False,
-        "free_only": False,
-        "start": True,
-        "max": True,
-    },
+    name: entry.capabilities.as_dict()
+    for name, entry in source_config.SOURCE_CONFIGS.items()
 }
 
 _EXPLICIT_FLAG_CAPABILITIES = {
@@ -101,24 +89,25 @@ def parse_volume_filter(raw: str | None) -> set[int] | None:
 def validate_workflow(args) -> None:
     """Reject unsupported workflow combinations before any network work."""
     source = getattr(args, "source", "novelight")
-    capabilities = SOURCE_CAPABILITIES.get(source)
-    if capabilities is None:
+    source_entry = source_config.SOURCE_CONFIGS.get(source)
+    if source_entry is None:
         raise ValueError(f"Unknown source {source!r}.")
+    capabilities = source_entry.capabilities
 
-    if getattr(args, "list_only", False) and not capabilities["list_only"]:
+    if getattr(args, "list_only", False) and not capabilities.list_only:
         raise ValueError(
             f"--list-only is not supported for source {source!r}; "
             "use --info to inspect metadata and chapters."
         )
-    if getattr(args, "build_only", False) and not capabilities["build_only"]:
+    if getattr(args, "build_only", False) and not capabilities.build_only:
         raise ValueError(f"--build-only is not supported for source {source!r}.")
-    if getattr(args, "volumes", None) and not capabilities["volumes"]:
+    if getattr(args, "volumes", None) and not capabilities.volumes:
         raise ValueError(f"--volumes is not supported for source {source!r}.")
 
     explicit: frozenset[str] = getattr(
         args, "explicit_capabilities", frozenset()
     )
-    if "free_only" in explicit and not capabilities["free_only"]:
+    if "free_only" in explicit and not capabilities.free_only:
         raise ValueError(
             f"--include-locked is not supported for source {source!r}; "
             "the source does not expose locked chapters."
@@ -270,3 +259,212 @@ def select_epub_files(
         seen.add(absolute)
         ordered.append(path)
     return ordered
+
+
+@dataclass(frozen=True, slots=True)
+class RunContext:
+    """Resolved metadata and paths shared by every adapter's setup phase."""
+
+    source: str
+    slug: str
+    output_dir: str
+    chapters_dir: str
+    title: str
+    author: str
+    epub_filename: str
+    cover_path: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class EpubMetadata:
+    """Explicit metadata passed to the shared EPUB finalizer."""
+
+    title: str
+    author: str
+    filename: str
+    language: str = "en"
+    description: str | None = None
+    cover_image: str | None = None
+    css_file: str | None = None
+    use_volumes: bool = False
+
+
+def resolve_run_context(
+    args,
+    *,
+    source: str,
+    default_slug: str | None = None,
+    default_title: str = "",
+    default_author: str = "",
+    discovered_title: str | None = None,
+    discovered_author: str | None = None,
+    url: str | None = None,
+) -> RunContext:
+    """Resolve metadata defaults, slug, output directory, and cover path.
+
+    Priority is explicit CLI values, then discovered metadata, then the
+    source's defaults. The helper mutates ``args`` the same way the adapters
+    used to so existing direct-call tests keep working.
+    """
+    if getattr(args, "title", None) is None and discovered_title:
+        args.title = discovered_title
+    if getattr(args, "author", None) is None and discovered_author:
+        args.author = discovered_author
+    if getattr(args, "title", None) is None and default_title:
+        args.title = default_title
+    if getattr(args, "author", None) is None:
+        args.author = default_author or "Unknown"
+
+    slug = extract_novel_slug(
+        url=url if url is not None else getattr(args, "url", None),
+        title=getattr(args, "title", None),
+        default_slug=default_slug,
+    )
+    args.output_dir = resolve_output_dir(
+        getattr(args, "output_dir", None), slug
+    )
+    if getattr(args, "epub_filename", None) is None:
+        args.epub_filename = f"{slugify(args.title or slug)}.epub"
+
+    return RunContext(
+        source=source,
+        slug=slug,
+        output_dir=args.output_dir,
+        chapters_dir=os.path.join(args.output_dir, "chapters"),
+        title=args.title,
+        author=args.author,
+        epub_filename=args.epub_filename,
+        cover_path=getattr(args, "cover", None),
+    )
+
+
+def resolve_cover(
+    args,
+    *,
+    cover_url: str | None,
+    download: Callable[..., str | None],
+    browser_context: Any = None,
+    fallback_to_existing: bool = True,
+    source: str = "",
+) -> str | None:
+    """Resolve an explicit cover, download the parsed URL, or reuse a local file.
+
+    ``download`` is injected by each adapter so module-level patches continue
+    to intercept the shared cover phase.
+    """
+    explicit_cover = getattr(args, "cover", None)
+    if explicit_cover:
+        return explicit_cover
+
+    cover_path: str | None = None
+    if cover_url:
+        label = f"{source} " if source else ""
+        try:
+            cover_path = download(
+                cover_url=cover_url,
+                dest_dir=args.output_dir,
+                force=bool(getattr(args, "force", False)),
+                browser_context=browser_context,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to download %scover image: %s", label, exc
+            )
+
+    if cover_path:
+        args.cover = cover_path
+        return cover_path
+
+    if fallback_to_existing:
+        existing = find_existing_cover(args.output_dir)
+        if existing:
+            args.cover = existing
+        return existing
+    return None
+
+
+def finalize_epub(
+    args,
+    chapters_dir: str,
+    *,
+    selected_files: Sequence[str] | None = None,
+    metadata: EpubMetadata | None = None,
+    build: Callable[..., str] | None = None,
+    console: Console | None = None,
+) -> str | None:
+    """Compile the requested EPUB scope, print the result, or return ``None``.
+
+    Adapters pass their module-level ``build_epub`` and console so existing
+    patch points in tests remain effective.
+    """
+    if getattr(args, "no_epub", False):
+        logger.info("Skipping EPUB creation (--no-epub specified).")
+        return None
+
+    epub_scope = resolve_epub_scope(args)
+    saved_files = select_epub_files(
+        epub_scope, chapters_dir, list(selected_files or [])
+    )
+    logger.debug(
+        "EPUB scope %s selected %d chapter file(s).",
+        epub_scope,
+        len(saved_files),
+    )
+    if not saved_files:
+        logger.warning(
+            "No chapter files found for EPUB scope %r in %s. "
+            "EPUB cannot be created.",
+            epub_scope,
+            chapters_dir,
+        )
+        return None
+
+    if metadata is None:
+        metadata = EpubMetadata(
+            title=getattr(args, "title", "") or "",
+            author=getattr(args, "author", "") or "",
+            filename=getattr(args, "epub_filename", "") or "",
+            language=getattr(args, "lang", "en") or "en",
+            cover_image=getattr(args, "cover", None),
+            css_file=getattr(args, "css", None),
+        )
+
+    output = console or Console(highlight=False, legacy_windows=False)
+    builder = build or build_epub
+    logger.info(
+        "Found %d saved chapter file(s). Generating EPUB...", len(saved_files)
+    )
+    try:
+        with output.status(
+            "[bold green]Compiling EPUB with Pandoc...[/bold green]",
+            spinner="dots",
+        ):
+            epub_path = builder(
+                chapter_files=saved_files,
+                output_dir=args.output_dir,
+                epub_filename=metadata.filename,
+                book_title=metadata.title,
+                book_author=metadata.author,
+                book_language=metadata.language,
+                book_description=metadata.description,
+                cover_image=metadata.cover_image,
+                css_file=metadata.css_file,
+                use_volumes=metadata.use_volumes,
+            )
+
+        output.print()
+        output.print(
+            Panel(
+                f"[bold green]EPUB created successfully![/bold green]\n\n"
+                f"[dim]Location :[/dim]  [cyan]{epub_path}[/cyan]\n"
+                f"[dim]Chapters :[/dim]  [yellow]{len(saved_files)}[/yellow]",
+                title="[bold green]SUCCESS[/bold green]",
+                border_style="green",
+                padding=(1, 4),
+            )
+        )
+        output.print()
+        return epub_path
+    except Exception as exc:
+        logger.error("Failed to build EPUB: %s", exc)
+        raise

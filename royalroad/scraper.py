@@ -66,11 +66,12 @@ from royalroad.parser import (
     parse_royalroad_fiction_info,
     parse_royalroad_url,
 )
-from utils import extract_novel_slug, resolve_output_dir, slugify
 from workflow import (
+    EpubMetadata,
+    finalize_epub,
     prepare_library,
-    resolve_epub_scope,
-    select_epub_files,
+    resolve_cover,
+    resolve_run_context,
 )
 
 console = Console(highlight=False)
@@ -138,48 +139,6 @@ def _is_chapter_cached(
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
-def _resolve_metadata(
-    args: argparse.Namespace, info: RoyalRoadNovelInfo
-) -> None:
-    """Fill unset title/author/EPUB filename defaults from fiction metadata."""
-    if getattr(args, "title", None) is None and info.title:
-        args.title = info.title
-    if getattr(args, "author", None) is None and info.author:
-        args.author = info.author
-    if getattr(args, "title", None) is None:
-        args.title = info.fiction_slug or "Royal Road Fiction"
-    if getattr(args, "author", None) is None:
-        args.author = "Unknown"
-    if getattr(args, "epub_filename", None) is None:
-        args.epub_filename = f"{slugify(args.title)}.epub"
-
-
-def _resolve_cover(
-    args: argparse.Namespace, info: RoyalRoadNovelInfo
-) -> str | None:
-    """Resolve an explicit cover or download the parsed fiction cover."""
-    explicit_cover = getattr(args, "cover", None)
-    if explicit_cover:
-        return explicit_cover
-    if not info.cover_url:
-        return None
-
-    try:
-        cover_path = download_cover_image(
-            cover_url=info.cover_url,
-            dest_dir=args.output_dir,
-            force=bool(getattr(args, "force", False)),
-            browser_context=get_active_browser_context(),
-        )
-    except Exception as exc:
-        logger.warning("Failed to download Royal Road cover image: %s", exc)
-        return None
-
-    if cover_path and not getattr(args, "cover", None):
-        args.cover = cover_path
-    return cover_path
-
-
 def _to_shared_chapter(
     chapter: RoyalRoadChapter,
     navigation: RoyalRoadChapterNavigation | None,
@@ -221,69 +180,6 @@ def _build_summary_table(chapters: list[ChapterResult]) -> Table:
             render_status(chapter.status),
         )
     return table
-
-
-def _compile_epub(
-    args: argparse.Namespace,
-    *,
-    chapters_dir: str,
-    selected_files: list[str],
-    lang: str,
-    cover_image_path: str | None,
-    description: str | None,
-) -> None:
-    """Compile the EPUB for the resolved scope and print the result panel."""
-    if getattr(args, "no_epub", False):
-        logger.info("Skipping EPUB creation (--no-epub specified).")
-        return
-
-    epub_scope = resolve_epub_scope(args)
-    saved_files = select_epub_files(epub_scope, chapters_dir, selected_files)
-    if not saved_files:
-        logger.warning(
-            "No chapter files found for EPUB scope %r in %s. EPUB cannot be created.",
-            epub_scope,
-            chapters_dir,
-        )
-        return
-
-    logger.info(
-        "Found %d saved chapter file(s). Generating EPUB...",
-        len(saved_files),
-    )
-    try:
-        with console.status(
-            "[bold green]Compiling EPUB with Pandoc...[/bold green]",
-            spinner="dots",
-        ):
-            epub_path = build_epub(
-                chapter_files=saved_files,
-                output_dir=args.output_dir,
-                epub_filename=args.epub_filename,
-                book_title=args.title,
-                book_author=args.author,
-                book_language=lang,
-                book_description=description,
-                cover_image=cover_image_path,
-                css_file=getattr(args, "css", None),
-                use_volumes=False,
-            )
-
-        console.print()
-        console.print(
-            Panel(
-                f"[bold green]EPUB created successfully![/bold green]\n\n"
-                f"[dim]Location :[/dim]  [cyan]{epub_path}[/cyan]\n"
-                f"[dim]Chapters :[/dim]  [yellow]{len(saved_files)}[/yellow]",
-                title="[bold green]SUCCESS[/bold green]",
-                border_style="green",
-                padding=(1, 4),
-            )
-        )
-        console.print()
-    except Exception as exc:
-        logger.error("Failed to build EPUB: %s", exc)
-        raise
 
 
 def build_royalroad_info_table(
@@ -406,13 +302,18 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
             f"[dim]Output:[/dim] [yellow]{args.output_dir}[/yellow]"
         )
         console.print()
-        _compile_epub(
+        finalize_epub(
             args,
-            chapters_dir=chapters_dir,
-            selected_files=[],
-            lang=lang,
-            cover_image_path=getattr(args, "cover", None),
-            description=None,
+            chapters_dir,
+            metadata=EpubMetadata(
+                title=args.title,
+                author=args.author,
+                filename=args.epub_filename,
+                language=lang,
+                cover_image=getattr(args, "cover", None),
+            ),
+            build=build_epub,
+            console=console,
         )
         return
 
@@ -435,10 +336,13 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
             url, fallback=fallback, headless=headless
         )
 
-    _resolve_metadata(args, info)
-    args.output_dir = resolve_output_dir(
-        getattr(args, "output_dir", None),
-        extract_novel_slug(url=info.url, title=args.title),
+    context = resolve_run_context(
+        args,
+        source="royalroad",
+        discovered_title=info.title,
+        discovered_author=info.author,
+        default_title=info.fiction_slug or "Royal Road Fiction",
+        url=info.url,
     )
 
     target_chapters = filter_royalroad_chapters(
@@ -460,15 +364,21 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         display_royalroad_chapter_list(target_chapters, info)
         return
 
-    chapters_dir = os.path.join(args.output_dir, "chapters")
+    chapters_dir = context.chapters_dir
     os.makedirs(chapters_dir, exist_ok=True)
-    _resolve_cover(args, info)
+    cover_image_path = resolve_cover(
+        args,
+        source="Royal Road",
+        cover_url=info.cover_url,
+        download=download_cover_image,
+        browser_context=get_active_browser_context(),
+        fallback_to_existing=False,
+    )
 
     manifest = ManifestStore(
         args.output_dir,
         source="royalroad",
-        source_novel_id=info.fiction_id
-        or extract_novel_slug(url=info.url, title=args.title),
+        source_novel_id=info.fiction_id or context.slug,
         source_url=info.url,
         title=args.title or "",
         author=args.author or "",
@@ -664,11 +574,19 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         )
         return
 
-    _compile_epub(
+    finalize_epub(
         args,
-        chapters_dir=chapters_dir,
+        chapters_dir,
         selected_files=selected_files,
-        lang=lang,
-        cover_image_path=getattr(args, "cover", None),
-        description=info.description,
+        metadata=EpubMetadata(
+            title=args.title,
+            author=args.author,
+            filename=args.epub_filename,
+            language=lang,
+            description=info.description,
+            cover_image=cover_image_path,
+            css_file=getattr(args, "css", None),
+        ),
+        build=build_epub,
+        console=console,
     )

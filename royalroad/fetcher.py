@@ -25,15 +25,12 @@ from royalroad.config import (
     BROWSER_TIMEOUT_MS,
     CHALLENGE_HTML_SIGNATURES,
     CHALLENGE_HTTP_STATUSES,
-    FAST_DELAY,
-    FAST_JITTER,
     MAX_RETRIES,
-    REQUEST_DELAY,
-    REQUEST_JITTER,
     REQUEST_TIMEOUT,
     RETRY_BACKOFF,
 )
 from royalroad.parser import parse_royalroad_url
+from source_config import resolve_pacing as _resolve_source_pacing
 
 logger = logging.getLogger(__name__)
 
@@ -344,17 +341,12 @@ def resolve_pacing(
     Explicit ``delay``/``jitter`` values win. Otherwise source defaults are used
     for normal mode and the shared fast-mode defaults for ``fast_mode=True``.
     """
-    resolved_delay = (
-        delay
-        if delay is not None
-        else (FAST_DELAY if fast_mode else REQUEST_DELAY)
+    return _resolve_source_pacing(
+        "royalroad",
+        fast_mode=fast_mode,
+        delay=delay,
+        jitter=jitter,
     )
-    resolved_jitter = (
-        jitter
-        if jitter is not None
-        else (FAST_JITTER if fast_mode else REQUEST_JITTER)
-    )
-    return float(resolved_delay), float(resolved_jitter)
 
 
 def wait_between_chapter_requests(

@@ -21,13 +21,12 @@ import fenrirealm.scraper as fenrir_scraper
 import royalroad.scraper as royalroad_scraper
 import scraper as novelight_scraper
 from epub_builder import save_chapter_file
-from fenrirealm.fetcher import resolve_pacing as resolve_fenrir_pacing
 from manifest import ManifestStore
 from parser import Chapter, ChapterMeta
 from results import DownloadStatus
-from royalroad.fetcher import resolve_pacing as resolve_royalroad_pacing
 from royalroad.parser import RoyalRoadChapterMeta, RoyalRoadNovelInfo
 from scraper import parse_arguments, scrape_novel
+from source_config import resolve_pacing
 
 ROYALROAD_URL = "https://www.royalroad.com/fiction/204902/argent-wings"
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "royalroad"
@@ -493,29 +492,32 @@ class TestErrorContinuationContract(AdapterContractCase):
 
 
 class TestPacingContract(unittest.TestCase):
-    def _novelight_pacing(self, fast_mode):
-        args = parse_arguments(["--fast"] if fast_mode else [])
-        return args.delay, args.jitter
-
     def test_matrix_resolves_source_local_defaults_and_fast_mode(self):
-        resolvers = {
-            "novelight": self._novelight_pacing,
-            "fenrirealm": lambda fast: resolve_fenrir_pacing(fast_mode=fast),
-            "royalroad": lambda fast: resolve_royalroad_pacing(fast_mode=fast),
-        }
-
         for source in ADAPTERS:
             with self.subTest(source=source):
                 normal_delay, normal_jitter, fast_delay, fast_jitter = (
                     PACING_EXPECTATIONS[source]
                 )
                 self.assertEqual(
-                    resolvers[source](False),
+                    resolve_pacing(source),
                     (normal_delay, normal_jitter),
                 )
                 self.assertEqual(
-                    resolvers[source](True),
+                    resolve_pacing(source, fast_mode=True),
                     (fast_delay, fast_jitter),
+                )
+
+    def test_explicit_overrides_win_for_every_source(self):
+        for source in ADAPTERS:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    resolve_pacing(
+                        source,
+                        fast_mode=True,
+                        delay=0.0,
+                        jitter=0.25,
+                    ),
+                    (0.0, 0.25),
                 )
 
 

@@ -45,14 +45,16 @@ from parser import (
     parse_novel_info,
 )
 from results import ChapterResult, DownloadStatus, RunReport, render_status
-from utils import detect_source, extract_novel_slug, resolve_output_dir, slugify
+from source_config import resolve_pacing as resolve_source_pacing
+from utils import detect_source
 from workflow import (
+    EpubMetadata,
     detect_explicit_capabilities,
-    find_existing_cover,
+    finalize_epub,
     parse_volume_filter,
     prepare_library,
-    resolve_epub_scope,
-    select_epub_files,
+    resolve_cover,
+    resolve_run_context,
     validate_workflow,
 )
 
@@ -682,20 +684,10 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         target_url = args.url or (args.fetch_info if isinstance(args.fetch_info, str) else None)
         args.source = detect_source(target_url, default="novelight")
 
-    # Resolve delay and jitter defaults based on --fast flag and explicit overrides.
-    # Fenrir Realm and Royal Road resolve their own source-local defaults in
-    # their adapters, so only explicit CLI overrides are forwarded.
-    delay = getattr(args, "delay", None)
-    jitter = getattr(args, "jitter", None)
-    if getattr(args, "source", "novelight") in ("fenrirealm", "royalroad"):
-        args.delay = delay
-        args.jitter = jitter
-    elif args.fast:
-        args.delay = delay if delay is not None else config.FAST_DELAY
-        args.jitter = jitter if jitter is not None else config.FAST_JITTER
-    else:
-        args.delay = delay if delay is not None else config.REQUEST_DELAY
-        args.jitter = jitter if jitter is not None else config.REQUEST_JITTER
+    # Keep only explicit pacing overrides here. Each adapter resolves its own
+    # source defaults from source_config so no source-specific branch is needed.
+    args.delay = getattr(args, "delay", None)
+    args.jitter = getattr(args, "jitter", None)
 
     try:
         args.volume_set = parse_volume_filter(args.volumes)
@@ -898,25 +890,19 @@ def scrape_novel(args: argparse.Namespace) -> None:
                 if info.cover_url:
                     novel_cover_url = info.cover_url
 
-        # Populate defaults for any metadata still unset
-        if getattr(args, "title", None) is None:
-            args.title = config.BOOK_TITLE
-        if getattr(args, "author", None) is None:
-            args.author = config.BOOK_AUTHOR or "Unknown"
-        if getattr(args, "epub_filename", None) is None:
-            args.epub_filename = f"{slugify(args.title)}.epub"
-
-        slug = extract_novel_slug(
-            url=getattr(args, "url", None),
-            title=getattr(args, "title", None),
+        context = resolve_run_context(
+            args,
+            source="novelight",
             default_slug=(
                 config.BOOK_SLUG
                 if not custom_book_id
                 else f"book_{args.book_id}"
             ),
+            default_title=config.BOOK_TITLE,
+            default_author=config.BOOK_AUTHOR or "Unknown",
+            url=getattr(args, "url", None),
         )
-        args.output_dir = resolve_output_dir(getattr(args, "output_dir", None), slug)
-        chapters_dir = os.path.join(args.output_dir, "chapters")
+        chapters_dir = context.chapters_dir
 
         # Header banner
         console.print()
@@ -983,6 +969,12 @@ def scrape_novel(args: argparse.Namespace) -> None:
             return
 
         os.makedirs(chapters_dir, exist_ok=True)
+        delay, jitter = resolve_source_pacing(
+            "novelight",
+            fast_mode=bool(getattr(args, "fast", False)),
+            delay=getattr(args, "delay", None),
+            jitter=getattr(args, "jitter", None),
+        )
 
         manifest = ManifestStore(
             args.output_dir,
@@ -993,21 +985,12 @@ def scrape_novel(args: argparse.Namespace) -> None:
             author=args.author or "",
         )
 
-        # Resolve cover image (Issue 7: automatic cover fetching and embedding)
-        if not cover_image_path:
-            cover_url = getattr(args, "cover_url", None) or novel_cover_url
-            if cover_url:
-                try:
-                    cover_image_path = download_cover_image(
-                        cover_url=cover_url,
-                        dest_dir=args.output_dir,
-                        force=getattr(args, "force", False),
-                    )
-                except Exception as exc:
-                    logger.warning("Failed downloading cover image: %s", exc)
-
-            if not cover_image_path:
-                cover_image_path = find_existing_cover(args.output_dir)
+        cover_image_path = resolve_cover(
+            args,
+            source="novelight",
+            cover_url=getattr(args, "cover_url", None) or novel_cover_url,
+            download=download_cover_image,
+        )
 
         # Chapter identity is the source ID; the ordinal is the full index
         # position, not the filtered position, so filter changes cannot shift
@@ -1150,7 +1133,7 @@ def scrape_novel(args: argparse.Namespace) -> None:
 
                     # Rate limiting
                     if idx < (args.start_chapter + total_selected - 1):
-                        sleep_with_jitter(args.delay, args.jitter)
+                        sleep_with_jitter(delay, jitter)
 
                     progress.advance(task_id)
 
@@ -1166,58 +1149,24 @@ def scrape_novel(args: argparse.Namespace) -> None:
             console.print()
             console.print(_build_chapter_table(report.chapters))
 
-    # Phase 4: Compile EPUB
-    if args.no_epub:
-        logger.info("Skipping EPUB creation (--no-epub specified).")
-        return
-
-    epub_scope = resolve_epub_scope(args)
-    saved_files = select_epub_files(epub_scope, chapters_dir, selected_files)
-    logger.debug(
-        "EPUB scope %s selected %d chapter file(s).",
-        epub_scope,
-        len(saved_files),
+    # Phase 4: Compile EPUB through the shared finalizer.
+    finalize_epub(
+        args,
+        chapters_dir,
+        selected_files=selected_files,
+        metadata=EpubMetadata(
+            title=args.title,
+            author=args.author,
+            filename=args.epub_filename,
+            language=getattr(args, "lang", "en"),
+            description=novel_description,
+            cover_image=cover_image_path,
+            css_file=getattr(args, "css", None),
+            use_volumes=has_volumes,
+        ),
+        build=build_epub,
+        console=console,
     )
-    if not saved_files:
-        logger.warning(
-            "No chapter files found for EPUB scope %r in %s. EPUB cannot be created.",
-            epub_scope,
-            chapters_dir,
-        )
-        return
-
-    logger.info("Found %d saved chapter file(s). Generating EPUB...", len(saved_files))
-    try:
-        with console.status("[bold green]Compiling EPUB with Pandoc...[/bold green]", spinner="dots"):
-            epub_path = build_epub(
-                chapter_files=saved_files,
-                output_dir=args.output_dir,
-                epub_filename=args.epub_filename,
-                book_title=args.title,
-                book_author=args.author,
-                book_language=args.lang,
-                book_description=novel_description,
-                cover_image=cover_image_path,
-                css_file=args.css,
-                use_volumes=has_volumes,
-            )
-
-        console.print()
-        console.print(
-            Panel(
-                f"[bold green]EPUB created successfully![/bold green]\n\n"
-                f"[dim]Location :[/dim]  [cyan]{epub_path}[/cyan]\n"
-                f"[dim]Chapters :[/dim]  [yellow]{len(saved_files)}[/yellow]",
-                title="[bold green]SUCCESS[/bold green]",
-                border_style="green",
-                padding=(1, 4),
-            )
-        )
-        console.print()
-
-    except Exception as exc:
-        logger.error("Failed to build EPUB: %s", exc)
-        raise
 
 
 def main() -> None:

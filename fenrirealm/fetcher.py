@@ -11,14 +11,11 @@ from typing import Any
 from browser import PersistentBrowserSession
 from fenrirealm.config import (
     BROWSER_TIMEOUT,
-    FAST_DELAY,
-    FAST_JITTER,
     HEADLESS,
-    REQUEST_DELAY,
-    REQUEST_JITTER,
     SELECTOR_CONTENT,
     USER_DATA_DIR,
 )
+from source_config import resolve_pacing as _resolve_source_pacing
 
 logger = logging.getLogger(__name__)
 
@@ -63,17 +60,12 @@ def resolve_pacing(
     ``fast_mode=True``. The adapter calls this so Novelight's global defaults
     cannot leak into Fenrir runs.
     """
-    resolved_delay = (
-        delay
-        if delay is not None
-        else (FAST_DELAY if fast_mode else REQUEST_DELAY)
+    return _resolve_source_pacing(
+        "fenrirealm",
+        fast_mode=fast_mode,
+        delay=delay,
+        jitter=jitter,
     )
-    resolved_jitter = (
-        jitter
-        if jitter is not None
-        else (FAST_JITTER if fast_mode else REQUEST_JITTER)
-    )
-    return float(resolved_delay), float(resolved_jitter)
 
 
 def fetch_chapter_html(
