@@ -25,3 +25,7 @@ export type RetryOptions = Partial<RetryRequest>;
 export type RebuildOptions = Partial<Schemas["RebuildRequest"]>;
 export type DeleteNovelResult = Schemas["DeleteNovelOut"];
 export type Health = Record<string, string>;
+export type Profile = Schemas["ProfileOut"];
+export type ProfileList = Schemas["ProfilesOut"];
+export type ProfileResetResult = Schemas["ProfileResetOut"];
+export type ProfileTestResult = Schemas["ProfileTestOut"];

@@ -414,9 +414,9 @@ export function ActivityPage() {
     setChallengeTarget({ job, novelTitle, error });
   }
 
-  async function handleChallengeRetry() {
+  async function handleChallengeRetry(): Promise<boolean> {
     if (!challengeTarget || retryingJobId) {
-      return;
+      return false;
     }
     setChallengeError(null);
     const error = await handleRetryJob(
@@ -426,9 +426,10 @@ export function ActivityPage() {
     );
     if (error === null) {
       setChallengeTarget(null);
-    } else {
-      setChallengeError(error);
+      return true;
     }
+    setChallengeError(error);
+    return false;
   }
 
   const streamMeta = STREAM_META[snapshot.mode];
@@ -621,7 +622,7 @@ export function ActivityPage() {
             setChallengeError(null);
           }
         }}
-        onRetry={() => void handleChallengeRetry()}
+        onRetry={() => handleChallengeRetry()}
       />
     </div>
   );

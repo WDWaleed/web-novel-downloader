@@ -14,11 +14,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from service.wndownloader_service.api import jobs, library, system
+from service.wndownloader_service.api import jobs, library, profiles, system
 from service.wndownloader_service.api.deps import AdapterFactory
 from service.wndownloader_service.api.errors import register_error_handlers
 from service.wndownloader_service.api.middleware import RequestContextMiddleware
 from service.wndownloader_service.api.previews import PreviewStore
+from service.wndownloader_service.browser_profiles import BrowserProfileManager
 from service.wndownloader_service.config import ServiceConfig
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.db import Database
@@ -47,11 +48,15 @@ def create_app(
     adapter_factory: AdapterFactory = create_adapter,
     cover_fetcher: CoverFetcher = fetch_remote_cover,
     previews: PreviewStore | None = None,
+    profile_manager: BrowserProfileManager | None = None,
 ) -> FastAPI:
     """Create the app without downloading, opening a browser, or blocking."""
     settings = config or ServiceConfig.from_env()
     context = AppContext.create(settings, database)
     bearer_token = settings.api_token if token is None else token
+    browser_profiles = (
+        profile_manager if profile_manager is not None else BrowserProfileManager()
+    )
     executor = ServiceJobExecutor(
         context,
         adapter_factory=adapter_factory,
@@ -95,6 +100,7 @@ def create_app(
                 scheduler.stop()
             if worker is not None:
                 worker.stop()
+            browser_profiles.shutdown()
             context.close()
             application.state.started = False
 
@@ -117,6 +123,7 @@ def create_app(
     app.state.cover_backfill = None
     app.state.worker = worker
     app.state.scheduler = scheduler
+    app.state.profile_manager = browser_profiles
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
@@ -131,6 +138,7 @@ def create_app(
     app.include_router(library.router)
     app.include_router(system.router)
     app.include_router(jobs.router)
+    app.include_router(profiles.router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

@@ -19,6 +19,10 @@ import type {
   NovelPreview,
   Paths,
   PreviewRequest,
+  Profile,
+  ProfileList,
+  ProfileResetResult,
+  ProfileTestResult,
   RebuildOptions,
   RetryOptions,
   UpdateOptions,
@@ -87,6 +91,7 @@ export const queryKeys = {
   settings: [...ROOT, "settings"] as const,
   paths: [...ROOT, "paths"] as const,
   health: [...ROOT, "health"] as const,
+  profiles: [...ROOT, "profiles"] as const,
 };
 
 type QueryValue =
@@ -525,5 +530,50 @@ export function usePathsQuery() {
   return useQuery({
     queryKey: queryKeys.paths,
     queryFn: ({ signal }) => getPaths(signal),
+  });
+}
+
+function profilePath(source: string, suffix = ""): string {
+  return `/api/profiles/${encodeURIComponent(source)}${suffix}`;
+}
+
+export function getProfiles(signal?: AbortSignal): Promise<ProfileList> {
+  return apiFetch<ProfileList>("/api/profiles", { signal });
+}
+
+export function openProfileBrowser(source: string): Promise<Profile> {
+  return apiFetch<Profile>(profilePath(source, "/open"), { method: "POST" });
+}
+
+export function closeProfileBrowser(source: string): Promise<Profile> {
+  return apiFetch<Profile>(profilePath(source, "/close"), { method: "POST" });
+}
+
+export function resetProfile(
+  source: string,
+  confirm: boolean,
+): Promise<ProfileResetResult> {
+  return apiFetch<ProfileResetResult>(profilePath(source, "/reset"), {
+    method: "POST",
+    body: { confirm },
+  });
+}
+
+export function testProfile(source: string): Promise<ProfileTestResult> {
+  return apiFetch<ProfileTestResult>(profilePath(source, "/test"), {
+    method: "POST",
+  });
+}
+
+export function useProfilesQuery() {
+  return useQuery({
+    queryKey: queryKeys.profiles,
+    queryFn: ({ signal }) => getProfiles(signal),
+    // Poll while a visible profile browser is open so manual window closes
+    // show up without a refresh.
+    refetchInterval: (query) =>
+      query.state.data?.profiles.some((profile) => profile.browser_open)
+        ? 2000
+        : false,
   });
 }

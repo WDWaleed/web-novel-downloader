@@ -529,6 +529,44 @@ class ShutdownOut(ApiModel):
     status: str
 
 
+class ProfileOut(ApiModel):
+    source: str
+    supports_profile: bool
+    path: str | None = None
+    exists: bool = False
+    browser_open: bool = False
+    browser_state: str | None = None
+    browser_url: str | None = None
+    opened_at: str | None = None
+    login_url: str | None = None
+    timeout_seconds: int | None = None
+    error: str | None = None
+
+
+class ProfilesOut(ApiModel):
+    profiles: list[ProfileOut]
+
+
+class ProfileResetRequest(ApiModel):
+    confirm: bool = False
+
+
+class ProfileResetOut(ApiModel):
+    source: str
+    path: str
+    exists: bool
+    removed: bool
+
+
+class ProfileTestOut(ApiModel):
+    source: str
+    path: str
+    ok: bool
+    status: str
+    message: str
+    checked_at: str
+
+
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED_WINDOWS_NAMES = {
     *(f"COM{index}" for index in range(1, 10)),

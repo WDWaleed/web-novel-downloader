@@ -2,6 +2,7 @@ import { Moon, RefreshCw, Sun } from "lucide-react";
 import { useState } from "react";
 
 import { useServiceStatusContext } from "../app/service-context";
+import { BrowserProfilesPanel } from "../components/BrowserProfilesPanel";
 import { DiagnosticsActions } from "../components/DiagnosticsActions";
 import { restartService } from "../lib/service";
 import { useTheme } from "../lib/theme";
@@ -119,14 +120,17 @@ export function SettingsPage() {
             <DiagnosticsActions logPath={status.logPath} />
           ) : null}
         </section>
+
+        <BrowserProfilesPanel />
       </div>
 
       <aside className="panel">
         <p className="eyebrow">Roadmap</p>
-        <h2 className="panel-title">More settings soon</h2>
+        <h2 className="panel-title">More settings later</h2>
         <p className="panel-copy">
-          Download defaults, source credentials, notifications, and storage
-          controls arrive with the settings milestone.
+          Tray integration, OS notifications, and quiet hours are deferred to
+          v2.1+. Download defaults and storage controls arrive with later
+          milestones.
         </p>
       </aside>
     </div>

@@ -487,9 +487,9 @@ export function NovelDetailPage() {
     }
   }
 
-  async function handleChallengeRetry() {
+  async function handleChallengeRetry(): Promise<boolean> {
     if (!challenge || challengeBusy) {
-      return;
+      return false;
     }
     setChallengeBusy(true);
     setChallengeError(null);
@@ -500,8 +500,10 @@ export function NovelDetailPage() {
       setTrackedJobId(job.id);
       setNotice({ tone: "success", text: "Retry queued.", jobId: job.id });
       await invalidateNovelData(item.id);
+      return true;
     } catch (caught) {
       setChallengeError(errorMessage(caught));
+      return false;
     } finally {
       setChallengeBusy(false);
     }
@@ -989,7 +991,7 @@ export function NovelDetailPage() {
             setChallengeError(null);
           }
         }}
-        onRetry={() => void handleChallengeRetry()}
+        onRetry={() => handleChallengeRetry()}
       />
 
       <RebuildSelectedDialog

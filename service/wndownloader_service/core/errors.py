@@ -20,6 +20,7 @@ ErrorCode = Literal[
     "filesystem_error",
     "job_cancelled",
     "job_interrupted",
+    "browser_error",
     "internal_error",
 ]
 
@@ -91,6 +92,13 @@ class FilesystemError(ServiceError):
 
 class JobCancelled(ServiceError):
     code = "job_cancelled"
+
+
+class BrowserError(ServiceError):
+    """A visible profile browser could not be launched or controlled."""
+
+    code = "browser_error"
+    retryable = True
 
 
 class InternalError(ServiceError):

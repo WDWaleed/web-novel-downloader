@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from service.wndownloader_service.api.previews import PreviewStore
+from service.wndownloader_service.browser_profiles import BrowserProfileManager
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.core.protocol import SourceAdapter
 from service.wndownloader_service.presentation import CoverFetcher
@@ -37,7 +38,13 @@ def get_cover_fetcher(request: Request) -> CoverFetcher:
     return fetcher
 
 
+def get_profiles(request: Request) -> BrowserProfileManager:
+    profiles: BrowserProfileManager = request.app.state.profile_manager
+    return profiles
+
+
 ContextDep = Annotated[AppContext, Depends(get_context)]
 PreviewsDep = Annotated[PreviewStore, Depends(get_previews)]
 AdapterFactoryDep = Annotated[AdapterFactory, Depends(get_adapter_factory)]
 CoverFetcherDep = Annotated[CoverFetcher, Depends(get_cover_fetcher)]
+ProfilesDep = Annotated[BrowserProfileManager, Depends(get_profiles)]

@@ -10,6 +10,7 @@ import {
   makeChapterPage,
   makeJobPage,
   makeNovel,
+  makeProfiles,
 } from "./fixtures";
 import { server } from "./msw";
 import { renderApp } from "./render-app";
@@ -21,6 +22,9 @@ beforeEach(() => {
     ),
     http.get(`${SERVICE_ENDPOINT}/api/jobs`, () =>
       HttpResponse.json(makeJobPage([])),
+    ),
+    http.get(`${SERVICE_ENDPOINT}/api/profiles`, () =>
+      HttpResponse.json(makeProfiles()),
     ),
   );
 });
@@ -37,7 +41,7 @@ describe("app shell", () => {
 
   it.each([
     ["/activity", "Activity", "No activity yet"],
-    ["/settings", "Settings", "More settings soon"],
+    ["/settings", "Settings", "More settings later"],
     ["/missing", "Not found", "Page not found"],
   ])("renders %s", async (route, title, content) => {
     renderApp({ route });

@@ -26,6 +26,7 @@ STATUS_BY_CODE = {
     "filesystem_error": 500,
     "job_cancelled": 409,
     "job_interrupted": 500,
+    "browser_error": 503,
     "internal_error": 500,
 }
 

@@ -9,6 +9,8 @@ import type {
   Novel,
   NovelPreview,
   Paths,
+  Profile,
+  ProfileList,
 } from "../api/types";
 import type { ServiceStatusInfo, ServiceStatusState } from "../lib/service";
 
@@ -313,5 +315,53 @@ export function makePreview(
     },
     duplicate: null,
     ...overrides,
+  };
+}
+
+const PROFILE_LOGIN_URLS: Record<string, string> = {
+  fenrirealm: "https://fenrirealm.com/series/absolute-regression",
+  royalroad: "https://www.royalroad.com/fiction/204902/argent-wings",
+};
+
+/** Build one browser-profile entry for settings and challenge tests. */
+export function makeProfile(overrides: Partial<Profile> = {}): Profile {
+  const source = overrides.source ?? "royalroad";
+  return {
+    source,
+    supports_profile: true,
+    path: `C:\\Users\\Test\\AppData\\Local\\WNDownloader\\profiles\\${source}`,
+    exists: false,
+    browser_open: false,
+    browser_state: null,
+    browser_url: null,
+    opened_at: null,
+    login_url: PROFILE_LOGIN_URLS[source] ?? null,
+    timeout_seconds: 60,
+    error: null,
+    ...overrides,
+  };
+}
+
+/** Build the complete `/api/profiles` payload for the three known sources. */
+export function makeProfiles(): ProfileList {
+  return {
+    profiles: [
+      makeProfile({
+        source: "novelight",
+        supports_profile: false,
+        path: null,
+        login_url: null,
+        timeout_seconds: null,
+      }),
+      makeProfile({
+        source: "fenrirealm",
+        path: "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\profiles\\fenrirealm",
+        timeout_seconds: 30,
+      }),
+      makeProfile({
+        source: "royalroad",
+        path: "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\profiles\\royalroad",
+      }),
+    ],
   };
 }
