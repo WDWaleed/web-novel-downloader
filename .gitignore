@@ -67,5 +67,13 @@ docs/
 .browser_profile/
 .rr_browser_profile/
 
+# Desktop build output
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/
+desktop/coverage/
+desktop/.vite/
+
 #implementation files
 implementation_template.md

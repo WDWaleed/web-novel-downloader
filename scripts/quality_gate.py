@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 COMMANDS = (
-    ("compileall", "-m", "compileall", "-q", "."),
+    ("compileall", "-m", "compileall", "-q", "-x", "desktop", "."),
     ("ruff", "-m", "ruff", "check", "."),
     ("mypy", "-m", "mypy", "."),
     ("unittest", "-m", "unittest"),

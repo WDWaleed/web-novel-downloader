@@ -57,7 +57,7 @@ include = ["fenrirealm*", "novelight*", "royalroad*", "service*"]
 [tool.ruff]
 target-version = "py313"
 line-length = 100
-extend-exclude = ["docs"]
+extend-exclude = ["docs", "desktop"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
@@ -70,7 +70,7 @@ python_version = "3.13"
 ignore_missing_imports = true
 explicit_package_bases = true
 mypy_path = "."
-exclude = ["^docs/", "^\\.venv/"]
+exclude = ["^docs/", "^\\.venv/", "^desktop/"]
 
 [[tool.mypy.overrides]]
 module = ["bs4.*", "playwright.*", "pypandoc.*", "scalene.*"]

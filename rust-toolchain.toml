@@ -1,0 +1,5 @@
+# The development machine has no Visual Studio C++ workload installed, so the
+# desktop shell uses the rustup GNU toolchain. Switch this file to stable MSVC
+# before M10 packaging and record the change in docs/decisions.md.
+[toolchain]
+channel = "1.99.1-x86_64-pc-windows-gnu"
