@@ -1,38 +1,257 @@
-# WNDownloader Service — development handshake
+# WNDownloader desktop — development and support
 
-Status: **M5 SQLite library and local API**, the second `v2.0.0` desktop
-prerelease.
+Status: **M6 shell foundation**, on top of the `v2.0.0-alpha.2` library/API
+service. M6 adds the Tauri shell, supervised Python sidecar, React app shell,
+generated API client, and Windows integration. M6 does not tag
+`v2.0.0-beta.1`; that tag remains scheduled for M8.6, after the library, job,
+and settings screens are complete.
 
-The service is a local FastAPI process that sits between the Tauri desktop shell
-and the existing Python scraping/EPUB code. M5 adds the SQLite library, the
-authenticated loopback API, the durable job queue and event stream, and the
-daily update checker/scheduler. The CLI, its flags, and all three source
-adapters are unchanged. The desktop UI talks to this service only; it never
-opens `library.db`, chapter files, or EPUBs directly.
+The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
+chapter files, covers, or EPUBs. It reads and mutates library state through the
+local FastAPI service, and uses a small set of Tauri commands only for service
+lifecycle, paths, diagnostics, and OS integration.
 
-## Run the service
+## Architecture
 
-The Rust supervisor generates a random per-launch token, sets
-`WNDOWNLOADER_API_TOKEN` in the child environment, and reads the port from
-stdout. To run it by hand:
+```text
+React 19 renderer
+  ├─ Tauri IPC: service endpoint/token, status, restart, diagnostics,
+  │             open/reveal, app version
+  └─ HTTP + SSE: http://127.0.0.1:<ephemeral-port>/api/*
+                    │
+                    ▼
+             Python service (FastAPI)
+                    │
+                    ├─ SQLite library.db
+                    ├─ novels/<id>/chapters, manifests, covers, EPUBs
+                    └─ source adapters + engine + job worker
+```
+
+- The service binds loopback only and receives a fresh bearer token from the
+  Rust supervisor on every launch. The token is never written to the database,
+  the frontend bundle, a URL, or a status event.
+- The renderer is loaded from the bundled frontend (`tauri://localhost`) in
+  production and from `http://localhost:1420` only in development. The webview
+  never loads remote content.
+- The Tauri command allowlist is explicit in
+  `desktop/src-tauri/src/lib.rs`. Plugin permissions are not exposed to the
+  renderer beyond `core:default`.
+
+## Prerequisites
+
+- Windows 10 22H2 or Windows 11 x64.
+- WebView2 Runtime (included with current Windows; the installer bootstraps it
+  when missing).
+- Node 24 and npm 11.
+- Python 3.13 and the repository `.venv`.
+- Pandoc 3.8.x on `PATH` for EPUB builds. Packaging bundles Pandoc in M10.
+- The Rust toolchain pinned by the root `rust-toolchain.toml`:
+  `1.99.1-x86_64-pc-windows-gnu`.
+
+`rustup` installs the pinned toolchain automatically. The GNU target and
+`crate-type = ["rlib"]` in `desktop/src-tauri/Cargo.toml` are a temporary
+development workaround: GNU `ld` rejects the export-ordinal count of the Tauri
+`cdylib`. The desktop is Windows-only in v2.0.0, so the rlib is sufficient.
+Revisit this before M10 packaging and record the final decision there; do not
+silently switch toolchains mid-M6.
+
+## First-run setup
+
+Install Python and JavaScript dependencies once:
+
+```powershell
+uv sync --extra dev
+# or: .venv\Scripts\python.exe -m pip install -e ".[dev]"
+npm --prefix desktop install
+```
+
+Run the desktop app:
+
+```powershell
+npm --prefix desktop run tauri dev
+```
+
+Tauri starts Vite through `beforeDevCommand`, waits for
+`http://localhost:1420`, then launches the Rust shell. The shell resolves the
+data/log paths, starts `desktop.log`, spawns the Python service, performs the
+handshake, and shows the UI. Do not start a second service by hand while the
+desktop app is running.
+
+For service-only debugging, stop the desktop app first and run:
 
 ```powershell
 $env:WNDOWNLOADER_API_TOKEN = "development-token"
 .venv\Scripts\python.exe -m service.wndownloader_service
 ```
 
-The process prints exactly one JSON line on stdout and sends logs and
-diagnostics to stderr:
+Manual starts do not get the desktop supervisor's restart, shutdown, or window
+integration.
+
+## Sidecar lifecycle and handshake
+
+The supervisor generates a 32-byte hex token, sets
+`WNDOWNLOADER_API_TOKEN` in the child environment, and reads exactly one JSON
+line from stdout:
 
 ```json
 {"event":"ready","host":"127.0.0.1","port":54321,"version":"2.0.0-alpha.2"}
 ```
 
-The server binds only to a loopback address, prefers an ephemeral port, and
-rejects non-loopback hosts. `POST /api/system/shutdown` requests a graceful
-stop; `Ctrl+C` works as well.
+The service reports the actual ephemeral port after binding its socket. Logs
+and diagnostics go to stderr. The supervisor:
 
-## Authentication and CORS
+- waits up to 20 seconds for the handshake;
+- treats malformed, public, or non-ready handshakes as failures;
+- restarts once after a one-second backoff, then fails with a retryable
+  `service_crashed` error on the next crash;
+- sends `POST /api/system/shutdown` with the bearer token on exit, waits five
+  seconds, then kills the Windows process tree with
+  `taskkill /PID <pid> /T /F`. The venv launcher owns the real interpreter, so
+  killing only the launcher would leave `python.exe` behind;
+- emits typed `service-status` and `service-error` events. Neither event
+  includes the token.
+
+The frontend obtains the base URL and token through `service_endpoint`. The
+token is held in memory for the current session only.
+
+## Paths and logs
+
+| Path | Purpose |
+| --- | --- |
+| `%LOCALAPPDATA%\WNDownloader\library.db` | SQLite library (WAL) |
+| `%LOCALAPPDATA%\WNDownloader\novels\<novel-id>\` | Chapters, manifest, cover, EPUB |
+| `%LOCALAPPDATA%\WNDownloader\logs\desktop.log` | Shell, plugins, and captured service stderr; 5 MiB × 3 |
+| `%LOCALAPPDATA%\WNDownloader\logs\service.log` | Service file log; 5 MiB × 5, bearer tokens redacted |
+| `%APPDATA%\com.wdwaleed.wndownloader\.window-state.json` | Saved window position, size, and state |
+| `desktop/dist/` | Production frontend build (generated) |
+
+`WNDOWNLOADER_DATA_DIR` and `WNDOWNLOADER_LOG_DIR` override the data and log
+roots for service tests and isolated runs. The shell resolves the same roots,
+prints them at startup, and reports them in diagnostics.
+
+The desktop log records the shell version, data/log paths, service
+start/ready/stop transitions, restart counts, and Tauri/plugin messages. The
+service log records API requests and job activity. Neither contains secrets;
+the service redacts bearer tokens before logging.
+
+## Window state and single instance
+
+The window-state plugin persists the main window's position, inner size,
+maximized/fullscreen state, and visibility on `RunEvent::Exit`, and restores
+them on the next launch. The configured minimum is 960 × 620; the default first
+launch is 1280 × 820 and centered.
+
+The single-instance plugin is registered before every other plugin. A second
+launch focuses, unminimizes, and shows the existing `main` window instead of
+starting a second shell or sidecar. Closing the window stops the Python service
+before the process exits; verify with `Get-Process python` that no service
+process remains.
+
+## Tauri commands and boundaries
+
+| Command | Purpose |
+| --- | --- |
+| `app_version` | Shell package version |
+| `service_endpoint` | Loopback base URL, per-launch token, service version |
+| `service_status` | Service status, endpoint summary (no token), error, restart count, log path |
+| `restart_service` | Stop and restart the sidecar, resetting the crash budget |
+| `app_diagnostics` | Versions, service status/error, OS/arch, data/log paths, desktop log, restarts |
+| `open_path` | Open an absolute existing file or folder with its default handler |
+| `reveal_path` | Show an absolute existing file in Explorer, or open a folder |
+
+`open_path` and `reveal_path` reject empty, relative, or missing paths and pass
+the path as a single process argument. They never invoke a shell or accept
+URLs. The UI is responsible for presenting paths returned by the service; it
+does not construct filesystem paths on its own.
+
+The updater plugin is compiled but initialized only in non-debug builds. The
+configuration has no endpoint, public key, or updater artifacts until M10.3,
+when the release key and GitHub endpoint are added. Adding an updater
+permission to a capability before then would expose a nonfunctional command.
+
+## Security rules
+
+### CSP
+
+Production:
+
+```text
+default-src 'self';
+connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*;
+img-src 'self' data: blob: http://127.0.0.1:*;
+style-src 'self' 'unsafe-inline';
+font-src 'self' data:;
+script-src 'self';
+object-src 'none'; frame-ancestors 'none'; base-uri 'self'
+```
+
+Development adds only the Vite origin:
+
+```text
+connect-src ... http://localhost:1420 ws://localhost:1420;
+img-src ... http://localhost:1420;
+style-src ... http://localhost:1420;
+font-src ... http://localhost:1420;
+script-src ... 'unsafe-eval' http://localhost:1420
+```
+
+Do not add a wildcard remote host, `unsafe-inline` scripts, or remote frames.
+All service traffic is loopback; cover and EPUB images are streamed from the
+service, not loaded from the public internet.
+
+### Capabilities and command surface
+
+`desktop/src-tauri/capabilities/default.json` is scoped to the `main` window and
+grants only `core:default`. Add a plugin permission only when a screen uses
+that plugin; prefer a custom command when the shell can keep the operation
+narrower. Application commands are allowlisted in `generate_handler!` and must
+stay inside the service-lifecycle, paths, updater, diagnostics, and OS
+integration boundary.
+
+### Release and secret rules
+
+- Never commit the API token, updater signing key, cookies, libraries, chapter
+  files, EPUBs, or generated release artifacts.
+- The service token is generated per launch and passed only through the child
+  environment.
+- The updater is inert until M10.3. Do not add an endpoint or fake public key
+  to make the debug build look complete.
+- `docs/` remains ignored except the tracked decisions/support documents;
+  chapter and book output never belongs in the repository.
+
+## Diagnostics and recovery
+
+The service-unavailable gate and the Settings screen expose:
+
+- **Retry** / **Restart service** — calls `restart_service`.
+- **Open logs** — reveals `desktop.log` in Explorer.
+- **Copy diagnostics** — copies a plain-text report containing app and service
+  versions, service status and restart count, service error, OS/architecture,
+  data and log directories, desktop log path, and generation time.
+
+`app_diagnostics` is also callable for support tooling. The diagnostics report
+does not contain the bearer token or library contents.
+
+Common failures:
+
+| Symptom | Check |
+| --- | --- |
+| Service unavailable | Open logs; confirm `.venv\Scripts\python.exe` exists and starts the module; retry once |
+| Handshake timeout | Look for a Python traceback in `desktop.log`; a missing dependency or occupied port will keep the service from printing the JSON line |
+| `python.exe` survives app close | Rebuild the shell; shutdown must fall back to `taskkill /T /F` |
+| Port 1420 in use | Stop the other Vite process; the desktop dev origin is fixed |
+| WebView2 missing | Install the Evergreen WebView2 Runtime; the packaged installer bootstraps it |
+| GNU link error | Use the pinned GNU toolchain and the rlib crate type; do not switch to MSVC for an ad-hoc build |
+| Window opens off-screen | Delete `.window-state.json`; the plugin also clamps to a connected monitor |
+| Stale UI schema | Run `npm --prefix desktop run api:types` and commit the generated diff |
+
+## Service reference
+
+The service is the same local API used by the CLI-independent library. Its
+process prints one handshake line, binds loopback only, and serves the
+generated OpenAPI document used to produce `desktop/src/api/schema.d.ts`.
+
+### Authentication and CORS
 
 Every route except `/api/health` requires:
 
@@ -41,22 +260,19 @@ Authorization: Bearer <WNDOWNLOADER_API_TOKEN>
 ```
 
 Missing, blank, or wrong tokens return `401` with the shared error envelope, a
-`WWW-Authenticate: Bearer` header, and an `X-Request-ID`. If no token is
-configured, every non-health route returns `401` rather than becoming
-unauthenticated. Tokens are compared in constant time and redacted from request
-logs.
-
-Allowed browser origins are `tauri://localhost` and `http://tauri.localhost`.
+`WWW-Authenticate: Bearer` header, and an `X-Request-ID`. Tokens are compared in
+constant time and redacted from logs. Allowed browser origins are
+`tauri://localhost` and `http://tauri.localhost`;
 `http://localhost:1420` is added only when `WNDOWNLOADER_DEV=true`.
 
-## API surface
+### API surface
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Unauthenticated liveness and version |
 | GET | `/api/library` | List novels with chapter counts and filters |
 | POST | `/api/novels/preview` | Fetch metadata/index and return a preview token |
-| POST | `/api/novels` | Add from a `preview_token` or a source `url` |
+| POST | `/api/novels` | Add from a `preview_token` or source `url` |
 | GET | `/api/novels/{id}` | Novel detail |
 | PATCH | `/api/novels/{id}` | Edit title, author, cover URL, update settings |
 | DELETE | `/api/novels/{id}` | Delete the DB row and novel directory |
@@ -80,16 +296,10 @@ Allowed browser origins are `tauri://localhost` and `http://tauri.localhost`.
 | POST | `/api/system/shutdown` | Ask the service to exit |
 
 Preview tokens are process-local, single-use, valid for 10 minutes, and capped
-at 100 outstanding tokens. A token is consumed only after a successful insert,
-so a failed add can be retried. Adding the same `(source, source_novel_id)`
-twice returns a `conflict`.
+at 100 outstanding tokens. Job-enqueue routes return `202`; one novel may have
+only one queued or running job.
 
-Job-enqueue routes return `202` with a job row. One novel may have only one
-queued or running job; a second enqueue returns `conflict` with the active job's
-ID. `download` accepts `start`, `max_chapters`, `volumes`, `include_locked`,
-`force`, and `build`; `update` and `rebuild` accept `build`.
-
-## Configuration
+### Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -103,19 +313,14 @@ ID. `download` accepts `start`, `max_chapters`, `volumes`, `include_locked`,
 | `WNDOWNLOADER_FEATURE_BROWSER_FALLBACK` | `true` | Allow Playwright fallback |
 | `WNDOWNLOADER_FEATURE_RAW_CACHE` | `false` | Reserved raw-response cache (v2.1+) |
 
-Paths are absolute after `ServiceConfig.from_env()`. Frozen builds resolve
-`styles.css`, migrations, and `service/resources/` from `sys._MEIPASS`; source
-checkouts resolve them from the repository. Neither path depends on the current
-working directory.
-
-## Library layout
+### Library layout
 
 ```text
 %LOCALAPPDATA%\WNDownloader\
   library.db                 # SQLite, WAL mode
   library.db-wal
   library.db-shm
-  logs\                      # service logs
+  logs\                      # desktop.log and service.log
   novels\<novel-id>\
     manifest.json            # CLI-compatible chapter identity/cache
     chapters\...             # saved chapter HTML
@@ -123,110 +328,32 @@ working directory.
     <title>.epub             # latest compiled EPUB
 ```
 
-Database `file_path`, `cover_path`, and `epub_path` values are relative to the
-library root. Manifest paths are relative to the novel directory. The service
-rejects absolute paths, `..`, and any canonical path that escapes the library
-root. Novel IDs are UUID strings; chapter rows keep SQLite integer IDs and a
-unique `(novel_id, source_chapter_id)` identity. Stable source chapter IDs, not
-positional filenames, are the library identity.
+Database paths are relative to the library root. The service rejects absolute
+paths, `..`, and any canonical path that escapes the root. Novel and job IDs
+are UUID strings; chapters keep integer row IDs plus a stable
+`(novel_id, source_chapter_id)` identity.
 
-Schema version 2 contains `novels`, `chapters`, `jobs`, `job_events`,
-`settings`, `service_events`, and `schema_migrations`. Each migration applies
-once; restarting the service does not reapply it, and a database from a newer
-schema is never downgraded.
+### Jobs, events, and updates
 
-## Jobs and events
+One serialized worker drains a durable queue of `check`, `download`, `update`,
+`rebuild`, and `metadata` jobs. Queued jobs survive restart; a job that was
+running when the service stopped is marked failed with a retryable
+interrupted-by-restart error. Cancelling a queued job completes it immediately;
+cancelling a running job is cooperative at chapter boundaries.
 
-One serialized worker drains the durable queue. Jobs are `check`, `download`,
-`update`, `rebuild`, or `metadata`, and `queued` rows survive a restart. A job
-that was `running` when the service stopped is marked `failed` with a retryable
-"interrupted by service restart" error. Claiming a job is atomic, so two
-workers cannot run the same row.
+`GET /api/events` is SSE with `after_id` resume and a 1,000-event retention
+window. `poll=true` is the fallback for clients that cannot hold a stream, and
+the M6 client switches to polling after three SSE failures. Service event types
+are `job_queued`, `job_started`, `job_finished`, `job_event`, and
+`library_changed`. The client invalidates library, novel, chapter, and job
+queries from these events.
 
-Cancelling a queued job finishes it immediately as `cancelled`. Cancelling a
-running job sets `cancel_requested`; the engine observes it at chapter
-boundaries and the job finishes as `cancelled`. A cancellation is expected to
-complete within two seconds for a fake or chapter-boundary job.
+Scheduled checks fetch metadata and the remote index only; they never fetch a
+chapter page and never depend on a local manifest. Fenrir Realm has no remote
+index, so it rejects manual checks with `unsupported_capability` and is skipped
+by the scheduler while its next due time advances.
 
-`job_events` stores the per-job detail returned by `GET /api/jobs/{id}`.
-`service_events` is the bounded, monotonic stream used by the UI: the newest
-1,000 rows are retained, and `GET /api/events` resumes from `after_id`. The SSE
-stream sends `id:`, `event:`, and JSON `data:` frames and a ping comment when
-idle; `poll=true` is the fallback for clients that cannot hold a stream.
-
-## Scheduler and update checks
-
-Each novel has `check_interval_minutes` (default 1,440 = 24 hours) and a
-`next_check_at` timestamp. Adding a novel sets the first due time; the
-scheduler ticks every 60 seconds, selects `auto_update` novels whose
-`next_check_at` is due and that have no active job, and enqueues one durable
-`check` job. It then pushes `next_check_at` forward by the interval with
-±60 minutes of jitter, so restarts and cancelled checks cannot hot-loop.
-
-A check fetches metadata and the source index only. It compares stable chapter
-IDs with the database and reports `new`, `removed`, `reordered`, `reactivated`,
-and `unchanged` IDs. It never fetches a chapter page and never reads the file
-manifest, so a missing or corrupt `manifest.json` cannot fail a check. Removed
-rows are retained with state `removed`; if a chapter reappears it is reactivated
-rather than reported as new.
-
-Results are stored on the novel as `up_to_date` or `updates_available` together
-with the full diff JSON. A failed check records `check_failed` and retries after
-the interval (with jitter). `auto_apply_updates` defaults to `false`; when it is
-true and new IDs exist, the check enqueues a follow-up `update` job. Fenrir
-Realm has no remote index, so a manual check returns `unsupported_capability`
-and the scheduler skips it while still advancing its next due time.
-
-## Package layout
-
-```text
-service/wndownloader_service/
-  __init__.py        # version
-  __main__.py        # python -m service.wndownloader_service
-  config.py          # ServiceConfig, feature flags, bundle-safe resources
-  context.py         # AppContext, lazy initialization, repositories
-  db.py              # SQLite connection/migration runner
-  models.py          # NovelRow, ChapterRow, JobRow, sync models
-  repositories.py    # Novel/Chapter/Job/Event/Settings repositories
-  file_store.py      # path-safe atomic file access
-  run_service.py     # socket bind, handshake, uvicorn lifecycle
-  main.py            # FastAPI factory, middleware, health, shutdown
-  checks.py          # database-aware update checks
-  scheduler.py       # due-novel tick
-  worker.py          # durable worker and ServiceJobExecutor
-  api/               # schemas, routes, errors, auth, streaming
-  core/
-    protocol.py      # SourceAdapter protocol
-    types.py         # SourceCapabilities, NovelMetadata, ChapterRef, ChapterContent
-    errors.py        # stable error envelopes and ChapterGap/EndOfSeries
-    events.py        # JobEvent and EventSink
-    engine.py        # download_selection, check_updates, update_new, rebuild
-  sources/
-    novelight.py     # Novelight adapter
-    fenrirealm.py    # Fenrir Realm sequential adapter
-    royalroad.py     # Royal Road adapter
-service/resources/migrations/
-  001_init.sql       # library schema v1
-  002_service_events.sql
-```
-
-## Source adapter protocol
-
-Every adapter exposes `name`, `capabilities`, `fetch_metadata(url)`,
-`fetch_index(url, metadata)`, `plan_chapters(metadata, ...)`,
-`fetch_chapter(ref)`, `parse_raw(raw, ref)`, and `close()`.
-
-`plan_chapters()` owns source-specific selection:
-
-- **Novelight / Royal Road:** an ordered slice of the remote index filtered by
-  `volumes` and `include_locked`, then `start`/`max_chapters`.
-- **Fenrir Realm:** a bounded sequential probe range because it has no remote
-  index.
-
-Adapters never print Rich output, never call `sys.exit`, and convert network or
-parse failures into `ServiceError` subclasses.
-
-## Capability matrix
+### Capability matrix
 
 | Capability | Novelight | Fenrir Realm | Royal Road |
 | --- | --- | --- | --- |
@@ -239,115 +366,43 @@ parse failures into `ServiceError` subclasses.
 | Locked-chapter filters | Yes | No | No |
 | Fetch path | HTTP JSON API | Playwright + challenge wait | HTTP + optional Playwright fallback |
 
-## Engine
-
-One `Engine` runs one job. Construct it with `library_root`, an optional
-`job_id`, `progress=EventSink`, and `cancel=Callable[[], bool]`.
-
-```python
-from service.wndownloader_service.core.engine import Engine
-
-engine = Engine(
-    library_root=config.data_dir,
-    job_id="job-123",
-    progress=queue.put_nowait,
-    cancel=lambda: job_state.cancel_requested,
-)
-result = engine.download_selection(
-    "https://www.royalroad.com/fiction/204902/argent-wings",
-    start=1,
-    max_chapters=20,
-)
-```
-
-Modes:
-
-| Mode | Network | Output |
-| --- | --- | --- |
-| `download_selection` | Metadata, index, chapters | Chapters plus a selected-scope EPUB |
-| `check_updates` | Metadata and index only | `ChapterDiff`, no writes and no chapter fetches |
-| `update_new` | Metadata, index, new/incomplete chapters | New chapters plus a library-scope EPUB when every requested chapter succeeds |
-| `rebuild` | None | EPUB from complete local manifest rows |
-
-The service's scheduled and manual `check` jobs use `checks.py` instead of the
-engine's manifest-based `check_updates`; both obey the same "no chapter page"
-rule. `download`, `update`, `rebuild`, and `metadata` jobs use the engine or
-adapter directly.
-
-Cancellation is cooperative and checked at chapter boundaries. A cancelled
-download returns `status="cancelled"`; a cancelled update retains the previous
-EPUB. Fenrir Realm tolerates three consecutive missing chapters (`MAX_GAP`)
-and stops immediately on an explicit end-of-series marker. Indexed sources
-continue past individual failed chapters and report a `partial` result.
-One adapter instance is created per job and closed in `finally`.
-
-## Events
-
-`JobEvent.to_dict()` is JSON-ready:
-
-```json
-{
-  "event": "chapter_saved",
-  "job_id": "job-123",
-  "sequence": 12,
-  "timestamp": "2027-01-23T12:00:00+00:00",
-  "data": {"chapter_id": "4350007", "ordinal": 1, "title": "Chapter 1 - Ruin", "path": "chapters/chapter_0001.html"}
-}
-```
-
-Sequence numbers are contiguous per job. Event names: `job_started`,
-`metadata_resolved`, `index_resolved`, `chapter_started`, `chapter_saved`,
-`chapter_skipped`, `chapter_failed`, `job_progress`, `job_completed`,
-`job_cancelled`, `job_failed`. Every chapter ends with either `chapter_saved`,
-`chapter_skipped`, or `chapter_failed`, followed by `job_progress`; the final
-event is `job_completed`, `job_cancelled`, or `job_failed`.
-
-Service event types currently include `job_queued`, `job_started`,
-`job_finished`, `job_event`, and `library_changed` (with `added`, `updated`,
-`deleted`, and `checked` actions). Persistence keeps the newest 1,000 service
-events.
-
-## Errors
-
-The API and engine share one envelope:
-
-```json
-{
-  "code": "challenge_required",
-  "message": "Royal Road requires a browser challenge",
-  "retryable": true,
-  "details": {"url": "https://www.royalroad.com/..."}
-}
-```
-
-Codes: `validation_error`, `not_found`, `conflict`, `unsupported_capability`,
-`source_error`, `challenge_required`, `parse_error`, `filesystem_error`,
-`job_cancelled`, `internal_error`. `ChapterGap` is a retryable `source_error`;
-`EndOfSeries` is an engine control signal, not an API error. Authentication
-failures also use `validation_error` with status `401`.
-
 ## Development checks
 
+Python and service:
+
 ```powershell
-.venv\Scripts\python.exe -m unittest tests.service -v
-.venv\Scripts\python.exe -m ruff check service tests\service
-.venv\Scripts\python.exe -m mypy service tests\service
+.venv\Scripts\python.exe -m unittest
 .venv\Scripts\python.exe scripts\quality_gate.py
 ```
 
-All service tests are offline. The live Novelight audit and live browser smoke
-remain behind `WNDOWNLOADER_LIVE_TESTS=1`. A symlink-permission test skips when
-the host disallows symlink creation.
+Desktop:
 
-## Handshake notes for M6+
+```powershell
+npm --prefix desktop run version:check
+npm --prefix desktop run test
+npm --prefix desktop run build
+npm --prefix desktop run api:types
+cargo test --manifest-path desktop/src-tauri/Cargo.toml
+```
 
-- Reserve `127.0.0.1` with an ephemeral port; the Tauri shell reads the chosen
-  port from the single stdout handshake line. Do not expose the service on a
-  public interface.
-- Pass the per-launch token in the child environment, never on the command line
-  or in a URL. `/api/health` is the only unauthenticated route.
-- The UI renders from `service_events`/SSE and per-job events; polling with
-  `last_id` is the fallback. Do not parse Rich output or log lines.
-- The desktop must not open `library.db` or chapter files directly. Use the API
-  for library state, EPUB/cover streaming, and all mutations.
-- EPUB builds use the bundled Pandoc and the bundle-safe `styles.css` path.
+`npm run api:types` must leave no diff after regeneration. `cargo test` ignores
+one integration test by default because it starts the repository `.venv` and
+the real service; run it explicitly when validating the supervisor:
+
+```powershell
+cargo test --manifest-path desktop/src-tauri/Cargo.toml -- --ignored
+```
+
+The M6 close-out gate passed 530 Python tests (3 skipped, OK), 38 desktop tests
+across 8 files, 17 Rust tests with 1 ignored, the production frontend build,
+the version check, and the quality gate. Manual checks confirmed window state
+restoration, one service across a second launch, and no surviving `python.exe`
+after closing the window.
+
+## Release status
+
+- `v2.0.0-alpha.2` remains the latest tag and describes the service/API layer.
+- M6 is committed without a tag. `v2.0.0-beta.1` is reserved for M8.6, after
+  the feature-complete desktop UI.
+- Packaging, the bundled service executable, installer validation, and updater
+  signing remain M9–M10 work. Until then, `tauri dev` is the supported path.

@@ -494,7 +494,7 @@
 - One serialized worker drains the durable queue. Claiming is a single `UPDATE ... WHERE status='queued'`, so two workers cannot run the same row. Queued jobs survive restart; `running` jobs at startup are marked `failed` with a retryable "interrupted by service restart" error.
 - Cancelling a queued job finishes it immediately as `cancelled`. Cancelling a running job sets `cancel_requested`; the engine observes it at chapter boundaries and the worker records the terminal cancellation.
 - Scheduled and manual check jobs bypass `Engine.check_updates` and use `checks.py`. The engine's check reads the file manifest, but the service's source of truth is the database; bypassing the manifest means a missing or corrupt `manifest.json` cannot fail a check. Both paths still fetch metadata and the remote index only and never fetch a chapter page.
-- Checks write `up_to_date` or `updates_available` plus the full diff JSON to the novel row and schedule `next_check_at` at `check_interval_minutes` �60 minutes of jitter. Failed checks record `check_failed` with the error envelope and schedule the same jittered retry. `auto_apply_updates` enqueues an update only when new stable IDs exist.
+- Checks write `up_to_date` or `updates_available` plus the full diff JSON to the novel row and schedule `next_check_at` at `check_interval_minutes` �60 minutes of jitter. Failed checks record `check_failed` with the error envelope and schedule the same jittered retry. `auto_apply_updates` enqueues an update only when new stable IDs exist.
 - The scheduler ticks every 60 seconds and only enqueues `auto_update` novels that are due and have no active job. It pushes `next_check_at` forward in the same tick. Sources without diff support (Fenrir Realm) are skipped and advanced rather than enqueued; a manual check returns `unsupported_capability`.
 - `FeatureFlags.scheduler` now defaults to true, matching D8's daily-check cadence. `WNDOWNLOADER_FEATURE_SCHEDULER=false` disables the tick without disabling manual checks.
 
@@ -503,3 +503,48 @@
 - Version `2.0.0-alpha.2` in `pyproject.toml` and `uv.lock` (PEP 440 form `2.0.0a2`); tag message "SQLite library and local API".
 - Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (**527 tests, 3 skipped, OK**). The skips are the opt-in live Novelight watermark audit, the live browser smoke, and the symlink-permission test; the default suite makes no live site or browser requests. `scripts/release_check.py --tag v2.0.0-alpha.2 --require-at-head` passes after tagging, and the working tree is clean.
 - Deviations: `002_service_events.sql` extends the v1 schema with the bounded UI stream; the polling fallback is a query flag on `/api/events` rather than a separate route; scheduled checks use `checks.py` instead of the engine's manifest-based check; Fenrir Realm is skipped by the scheduler because it has no remote index. The legacy `output/` importer (M5.7) remains deferred to `v2.1+` per Appendix E. The release date uses the planned 2027-01-23 commit date.
+
+## 2027-01-24 - M6 close-out (desktop shell foundation)
+
+### Desktop stack and toolchain decisions
+
+- The desktop is Tauri 2 with React 19, TypeScript 5, Vite 7, npm, Tailwind 4, Radix, Lucide, React Router 7, and TanStack Query 5, matching the plan's stack pins. Resolved versions at close-out: `tauri 2.13.1`, Tauri CLI `2.13.1`, `@tauri-apps/api 2.13.0`, `tauri-plugin-updater 2.14.1`, `tauri-plugin-single-instance 2.5.5`, `tauri-plugin-window-state 2.5.1`, React Router `7.18.7`, TanStack Query `5.108.7`, `openapi-typescript 7.13.0`, Vitest `5.1.2`, and MSW `3.0.11`.
+- `react-router` was corrected from an accidental 8.x install to `7.18.7`; the plan pins React Router 7, and the 8.x install was not an approved upgrade.
+- The root `rust-toolchain.toml` pins `1.99.1-x86_64-pc-windows-gnu`, and the desktop library uses `crate-type = ["rlib"]`. GNU `ld` rejects the Tauri `cdylib` export-ordinal count on this toolchain. This is a temporary development deviation, not the final packaging decision: the app is Windows-only in v2.0.0, and the toolchain/crate type must be revisited before M10 packaging. MSVC is not required for development in M6.
+- The Tauri identity is product `WNDownloader`, identifier `com.wdwaleed.wndownloader`, version `2.0.0-alpha.2`, NSIS `currentUser`, WebView2 `downloadBootstrapper`, and updater artifacts disabled. The updater configuration stays a placeholder (`endpoints: []`, empty `pubkey`) until M10.3; the updater plugin is compiled but initialized only in non-debug builds.
+- No macOS/Linux or mobile targets are built. Tauri's mobile staticlib/cdylib crate types are intentionally omitted, which also keeps the GNU link within its export limit.
+
+### Sidecar supervision decisions
+
+- Development launches `.venv\Scripts\python.exe -m service.wndownloader_service` from the repository; packaged launches prefer the bundled service executable. The supervisor resolves paths without depending on the current working directory and logs the data and log roots at startup.
+- The supervisor generates a 32-byte hex token, passes it only in `WNDOWNLOADER_API_TOKEN`, and exposes it to the renderer through `service_endpoint`. `service_status` and the `service-status`/`service-error` events never include the token.
+- The handshake is exactly one JSON line on stdout with a 20-second timeout. A malformed, public, or non-ready handshake fails. A crash gets one restart after a one-second backoff; the next crash fails with a retryable `service_crashed` error.
+- Graceful shutdown uses `POST /api/system/shutdown` with the bearer token, waits five seconds, then runs `taskkill /PID <pid> /T /F`. The venv `python.exe` launches the real interpreter as a child, so killing only the launcher would leave a service process behind.
+- `desktop.log` (5 MiB × 3) captures shell, plugin, and service stderr output; `service.log` (5 MiB × 5) is the service's redacted file log. The Rust `log` crate is bridged into `desktop.log` during setup, and the shell logs its version and data/log paths.
+- The single-instance plugin is registered before every other plugin so a second launch focuses the existing window instead of starting another sidecar. Window state is stored at `%APPDATA%\com.wdwaleed.wndownloader\.window-state.json`.
+- Native `open_path`/`reveal_path` validate an absolute existing path and pass it as one process argument. They do not invoke a shell or accept URLs. Diagnostics are exposed through `app_diagnostics` and include app/service versions, service status/restarts, service error, OS/architecture, data/log paths, desktop log path, and generation time.
+- `open_path`/`reveal_path` keep the original path spelling rather than `canonicalize()`: Windows canonical paths carry a `\\?\` verbatim prefix that Explorer does not accept as a CLI argument.
+
+### CSP, capabilities, and frontend boundary
+
+- The production CSP allows only the bundled frontend, Tauri IPC, and `http://127.0.0.1:*`; there is no wildcard remote host. The development CSP adds the fixed Vite origin `http://localhost:1420`, its WebSocket, and `unsafe-eval` without widening the production policy.
+- `desktop/src-tauri/capabilities/default.json` is scoped to the `main` window and grants only `core:default`. No plugin permission is exposed to the renderer; application commands are allowlisted in `generate_handler!`.
+- Tauri commands stay inside the service-lifecycle, paths, updater, diagnostics, and OS-integration boundary. The renderer never opens SQLite, chapter files, covers, or EPUBs directly and never loads remote content.
+- `service_endpoint` is the only command that returns the bearer token. The token is held in renderer memory for the session and is never persisted in the UI or logs.
+
+### Frontend data and design decisions
+
+- `scripts/export_openapi.py` builds a FastAPI app in isolated temporary data/log directories, exports the schema, and `desktop/scripts/generate-api-types.mjs` runs `openapi-typescript`. `desktop/src/api/schema.d.ts` is committed, and regeneration must produce no diff.
+- `DownloadOptions`, `UpdateOptions`, and `RebuildOptions` are `Partial` schema types because Pydantic serializes defaulted fields as required in OpenAPI; the rendered request bodies may omit them.
+- `/api/events` documents both its `text/event-stream` response and `EventListOut` for polling. The browser client uses fetch plus `ReadableStream` rather than `EventSource`, because the bearer header cannot be set on `EventSource`. It reconnects with exponential backoff, switches to polling after three SSE failures, and reports `offline` after polling also fails.
+- Event invalidation: `library_changed`/`job_finished` refresh library, novel, chapters, and jobs; `job_queued`/`job_started` refresh jobs; `job_event` refreshes only that job detail. Query retries do not retry 4xx responses.
+- The shortcuts dialog restores focus to its "More options" trigger with `onCloseAutoFocus`; Radix's default restore targeted `<body>` because the menu item had unmounted. The sidebar uses a plain `NavLink` className callback rather than a Radix `asChild` callback, avoiding the invalid `[object Object]` className.
+- Theme preference is persisted in local storage and applied before the app shell renders. Empty, skeleton, error, and service-unavailable states are part of the shell so later screens reuse them.
+
+### Versioning and release evidence
+
+- The service version stays a hardcoded `2.0.0-alpha.2` literal in `service/wndownloader_service/__init__.py`. `importlib.metadata` normalizes it to `2.0.0a2`, which broke handshake equality with the desktop package version; `scripts/sync_version.py` keeps the literal aligned with the other manifests.
+- M6 does not tag `v2.0.0-beta.1`. `v2.0.0-alpha.2` remains the latest release tag, and `v2.0.0-beta.1` is reserved for M8.6 after the feature-complete desktop UI.
+- Final M6 evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (**530 tests, 3 skipped, OK**). The desktop suite passes **38 tests across 8 files**, `tsc --noEmit` and the Vite production build pass, and `cargo test` passes **17 tests with 1 ignored** (the ignored test starts the real Python sidecar). `npm --prefix desktop run version:check` passes across all five manifests, and `api:types` regenerates without a diff.
+- Manual evidence: window position/size restored across relaunch at 125% scaling (saved 120,90 1110×760), a second launch focused the existing window with one Python service, and closing the window stopped the service with no `python.exe` remaining.
+- Deviations: the GNU toolchain/rlib workaround above; the updater is inert until M10.3; `docs/tauri_support.md` is force-added because `docs/` is otherwise ignored; packaging, the bundled service executable, installer validation, and updater signing remain M9–M10 work.
