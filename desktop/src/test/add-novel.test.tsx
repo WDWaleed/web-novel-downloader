@@ -204,6 +204,53 @@ describe("add novel", () => {
     expect(within(dialog).queryByLabelText("Title")).not.toBeInTheDocument();
   });
 
+  it("shows a duplicate with an unknown count without treating it as zero", async () => {
+    server.use(
+      http.post(PREVIEW_URL, () =>
+        HttpResponse.json(
+          makePreview({
+            source: "fenrirealm",
+            source_novel_id: "existing-fenrir",
+            source_url: "https://fenrirealm.com/series/existing-fenrir",
+            title: "Fenrir Duplicate",
+            chapter_count: null,
+            capabilities: {
+              has_index: false,
+              has_stable_ids: false,
+              supports_diff_update: false,
+              supports_build_only: true,
+              supports_list_only: false,
+              update_note:
+                "Fenrir Realm's rendered chapter grid provides chapter counts and selection, but stable chapter IDs, missing chapters, and pagination are not yet validated, so update checks and delta downloads are unavailable.",
+            },
+            duplicate: {
+              id: "existing-fenrir",
+              title: "Existing Fenrir",
+              author: "Existing Author",
+              chapter_count: null,
+            },
+          }),
+        ),
+      ),
+    );
+
+    const { user, dialog } = await openAddDialog();
+    await previewFromDialog(
+      user,
+      dialog,
+      "https://fenrirealm.com/series/existing-fenrir",
+    );
+
+    const warning = await within(dialog).findByRole("status");
+    expect(warning).toHaveTextContent("Already in your library");
+    expect(warning).toHaveTextContent("Existing Fenrir");
+    expect(warning).toHaveTextContent("is already saved");
+    expect(warning).not.toHaveTextContent("0 chapters");
+    expect(
+      within(dialog).getByRole("button", { name: "Already in library" }),
+    ).toBeDisabled();
+  });
+
   it("blocks a duplicate discovered when the add is submitted", async () => {
     server.use(
       http.post(PREVIEW_URL, () => HttpResponse.json(makePreview())),
@@ -274,6 +321,8 @@ describe("add novel", () => {
   });
 
   it("shows Fenrir Realm's manual update limitations", async () => {
+    const updateNote =
+      "Fenrir Realm's rendered chapter grid provides chapter counts and selection, but stable chapter IDs, missing chapters, and pagination are not yet validated, so update checks and delta downloads are unavailable.";
     server.use(
       http.post(PREVIEW_URL, () =>
         HttpResponse.json(
@@ -290,8 +339,7 @@ describe("add novel", () => {
               supports_diff_update: false,
               supports_build_only: true,
               supports_list_only: false,
-              update_note:
-                "Fenrir Realm has no remote chapter index, so update checks and delta downloads are unavailable.",
+              update_note: updateNote,
             },
           }),
         ),
@@ -311,7 +359,7 @@ describe("add novel", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Preview" }));
     expect(
-      await within(dialog).findByText(/no remote chapter index/),
+      await within(dialog).findByText(updateNote),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("Sequential chapters")).toBeInTheDocument();
     expect(
@@ -321,5 +369,103 @@ describe("add novel", () => {
     expect(
       within(dialog).getByText("Unknown", { selector: "dd" }),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("Chapter index"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a rendered Fenrir chapter index count with update limitations", async () => {
+    const updateNote =
+      "Fenrir Realm's rendered chapter grid provides chapter counts and selection, but stable chapter IDs, missing chapters, and pagination are not yet validated, so update checks and delta downloads are unavailable.";
+    server.use(
+      http.post(PREVIEW_URL, () =>
+        HttpResponse.json(
+          makePreview({
+            source: "fenrirealm",
+            source_novel_id: "absolute-regression",
+            source_url: "https://fenrirealm.com/series/absolute-regression",
+            title: "Absolute Regression",
+            slug: "absolute-regression",
+            chapter_count: 897,
+            capabilities: {
+              has_index: true,
+              has_stable_ids: false,
+              supports_diff_update: false,
+              supports_build_only: true,
+              supports_list_only: false,
+              update_note: updateNote,
+            },
+          }),
+        ),
+      ),
+    );
+
+    const { user, dialog } = await openAddDialog();
+    await user.type(
+      within(dialog).getByLabelText("Novel URL"),
+      "https://fenrirealm.com/series/absolute-regression",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Preview" }));
+
+    expect(
+      await within(dialog).findByRole("heading", {
+        name: "Absolute Regression",
+      }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("897", { selector: "dd" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Chapter index")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("Sequential chapters"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Positional chapter IDs"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Full index refresh")).toBeInTheDocument();
+    expect(within(dialog).getByText(updateNote)).toBeInTheDocument();
+  });
+
+  it("loads the cached cover through the local service after add", async () => {
+    let coverRequests = 0;
+    let items: Novel[] = [];
+    const created = makeNovel({
+      id: "covered",
+      title: "Covered Novel",
+      slug: "covered-novel",
+      cover_url: "https://novelight.net/cover/42.jpg",
+      cover_path: "novels/covered/cover-source.png",
+      cover_origin: "source",
+      updated_at: "2027-01-31T12:00:00Z",
+    });
+    server.use(
+      http.get(LIBRARY_URL, () => HttpResponse.json(makeLibrary(items))),
+      http.post(PREVIEW_URL, () => HttpResponse.json(makePreview())),
+      http.post(NOVELS_URL, () => {
+        items = [created];
+        return HttpResponse.json(created, { status: 201 });
+      }),
+      http.get(`${SERVICE_ENDPOINT}/api/novels/covered/cover`, () => {
+        coverRequests += 1;
+        return new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          headers: { "Content-Type": "image/png" },
+        });
+      }),
+    );
+
+    const { user, dialog } = await openAddDialog();
+    await previewFromDialog(user, dialog);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add to library" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(
+      await screen.findByRole("link", { name: /Covered Novel/ }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(coverRequests).toBe(1));
+    await waitFor(() =>
+      expect(document.querySelector("img.novel-cover")).toBeInTheDocument(),
+    );
   });
 });

@@ -26,6 +26,21 @@ const FULL_CAPABILITIES: Capabilities = {
   update_note: null,
 };
 
+const FENRIR_CAPABILITIES: Capabilities = {
+  has_index: true,
+  has_stable_ids: false,
+  supports_diff_update: false,
+  supports_build_only: true,
+  supports_list_only: false,
+  update_note:
+    "Fenrir Realm's rendered chapter grid provides chapter counts and selection, but stable chapter IDs, missing chapters, and pagination are not yet validated, so update checks and delta downloads are unavailable.",
+};
+
+const SEQUENTIAL_CAPABILITIES: Capabilities = {
+  ...FENRIR_CAPABILITIES,
+  has_index: false,
+};
+
 function novelUrl(id: string): string {
   return `${SERVICE_ENDPOINT}/api/novels/${id}`;
 }
@@ -209,13 +224,14 @@ describe("novel detail", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("disables empty-novel actions without an index, EPUB, or chapters", async () => {
+  it("renders an indexed novel with a genuine zero total normally", async () => {
     const novel = makeNovel({
       id: "empty",
       title: "Empty Draft",
       chapter_count: 0,
       counts: {},
       status: "unknown",
+      capabilities: FULL_CAPABILITIES,
     });
     serveNovel(novel, []);
 
@@ -223,6 +239,8 @@ describe("novel detail", () => {
 
     await screen.findByRole("heading", { level: 2, name: "Empty Draft" });
 
+    expect(screen.getByText("0 complete")).toBeInTheDocument();
+    expect(screen.queryByText("Total chapters unknown")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Download missing" }),
@@ -274,13 +292,14 @@ describe("novel detail", () => {
     ).toBeDisabled();
   });
 
-  it("disables index actions for sources without a chapter index", async () => {
+  it("shows an unknown total and keeps sequential download available without an index", async () => {
     const novel = makeNovel({
       id: "no-index",
       title: "No Index",
-      chapter_count: 0,
+      source: "fenrirealm",
+      chapter_count: null,
       counts: {},
-      capabilities: { ...FULL_CAPABILITIES, has_index: false },
+      capabilities: SEQUENTIAL_CAPABILITIES,
     });
     serveNovel(novel, []);
 
@@ -288,11 +307,129 @@ describe("novel detail", () => {
 
     await screen.findByRole("heading", { level: 2, name: "No Index" });
 
+    expect(screen.getByText("Total chapters unknown")).toBeInTheDocument();
+    expect(screen.queryByText("0 / 0 chapters")).not.toBeInTheDocument();
+    const check = screen.getByRole("button", { name: "Check now" });
+    expect(check).toBeDisabled();
+    expect(check).toHaveAttribute(
+      "title",
+      "This source does not support update checks.",
+    );
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+    const download = screen.getByRole("button", {
+      name: "Download missing",
+    });
+    expect(download).toBeEnabled();
+    expect(download).toHaveAttribute(
+      "title",
+      "Download chapters sequentially from the source.",
+    );
+    expect(screen.getByRole("button", { name: "Rebuild" })).toBeDisabled();
+  });
+
+  it("disables check and update for a rendered Fenrir index with a known count", async () => {
+    const novel = makeNovel({
+      id: "fenrir-rendered",
+      title: "Fenrir Rendered",
+      source: "fenrirealm",
+      chapter_count: 897,
+      counts: { pending: 897 },
+      capabilities: FENRIR_CAPABILITIES,
+    });
+    serveNovel(novel, []);
+
+    renderApp({ route: "/novels/fenrir-rendered" });
+
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Fenrir Rendered",
+    });
+
+    expect(
+      screen.queryByText("Total chapters unknown"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("897 chapters missing")).toBeInTheDocument();
+    const check = screen.getByRole("button", { name: "Check now" });
+    expect(check).toBeDisabled();
+    expect(check).toHaveAttribute(
+      "title",
+      "This source does not support update checks.",
+    );
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Download missing" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rebuild" })).toBeDisabled();
+  });
+
+  it("falls back to index actions when capabilities are null", async () => {
+    const chapters = [
+      makeChapter({ id: 1, ordinal: 1, title: "Chapter 1" }),
+      makeChapter({
+        id: 2,
+        ordinal: 2,
+        title: "Chapter 2",
+        state: "pending",
+        file_path: null,
+        byte_size: null,
+        downloaded_at: null,
+      }),
+    ];
+    const novel = makeNovel({
+      id: "legacy-capabilities",
+      title: "Legacy Capabilities",
+      chapter_count: 2,
+      counts: countStates(chapters),
+      capabilities: null,
+    });
+    serveNovel(novel, chapters);
+
+    renderApp({ route: "/novels/legacy-capabilities" });
+
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Legacy Capabilities",
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Reveal files" }),
+      ).toBeEnabled(),
+    );
+
+    expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Update" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Download missing" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rebuild" })).toBeEnabled();
+  });
+
+  it("bases rebuild on completed chapters when the total is unknown", async () => {
+    const chapters = [
+      makeChapter({ id: 1, ordinal: 1, title: "Chapter 1" }),
+    ];
+    const novel = makeNovel({
+      id: "fenrir-progress",
+      title: "Fenrir Progress",
+      source: "fenrirealm",
+      chapter_count: null,
+      counts: { complete: chapters.length },
+      capabilities: SEQUENTIAL_CAPABILITIES,
+    });
+    serveNovel(novel, chapters);
+
+    renderApp({ route: "/novels/fenrir-progress" });
+
+    await screen.findByRole("heading", { level: 2, name: "Fenrir Progress" });
+
+    expect(screen.getByText("Total chapters unknown")).toBeInTheDocument();
+    expect(screen.getByText("1 complete")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Download missing" }),
     ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rebuild" })).toBeEnabled();
   });
 
   it("queues an action and links to the activity screen", async () => {

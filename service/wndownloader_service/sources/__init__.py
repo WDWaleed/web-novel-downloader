@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from service.wndownloader_service.core.errors import UnsupportedCapability
 from service.wndownloader_service.core.protocol import SourceAdapter
+from service.wndownloader_service.core.types import SourceCapabilities
 from service.wndownloader_service.sources.fenrirealm import FenrirAdapter
 from service.wndownloader_service.sources.novelight import NovelightAdapter
 from service.wndownloader_service.sources.royalroad import RoyalRoadAdapter
@@ -30,6 +31,15 @@ def create_adapter(source: str) -> SourceAdapter:
     return factory()
 
 
+def source_capabilities(source: str) -> SourceCapabilities | None:
+    """Return a source's declared capabilities without constructing it."""
+    factory = ADAPTER_FACTORIES.get(source)
+    if factory is None:
+        return None
+    capabilities = getattr(factory, "capabilities", None)
+    return capabilities if isinstance(capabilities, SourceCapabilities) else None
+
+
 __all__ = [
     "ADAPTER_FACTORIES",
     "AdapterFactory",
@@ -37,4 +47,5 @@ __all__ = [
     "NovelightAdapter",
     "RoyalRoadAdapter",
     "create_adapter",
+    "source_capabilities",
 ]

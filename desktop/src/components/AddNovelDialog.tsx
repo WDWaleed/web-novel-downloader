@@ -32,7 +32,7 @@ interface DialogError {
 interface Duplicate {
   id: string;
   title: string;
-  chapter_count?: number;
+  chapter_count?: number | null;
 }
 
 const SOURCES: { value: LibrarySource; label: string }[] = [

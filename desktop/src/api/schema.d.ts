@@ -617,7 +617,7 @@ export interface components {
             /** Author */
             author: string;
             /** Chapter Count */
-            chapter_count: number;
+            chapter_count: number | null;
             /** Id */
             id: string;
             /** Title */
@@ -791,7 +791,7 @@ export interface components {
             auto_update: boolean;
             capabilities?: components["schemas"]["CapabilitiesOut"] | null;
             /** Chapter Count */
-            chapter_count: number;
+            chapter_count: number | null;
             /** Check Interval Minutes */
             check_interval_minutes: number;
             /** Counts */

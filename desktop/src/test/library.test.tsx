@@ -93,6 +93,43 @@ describe("library", () => {
     );
   });
 
+  it("shows unknown totals for no-index sources and zero for indexed sources", async () => {
+    server.use(
+      http.get(`${SERVICE_ENDPOINT}/api/library`, () =>
+        HttpResponse.json(
+          makeLibrary([
+            makeNovel({
+              id: "fenrir",
+              title: "Fenrir Unknown",
+              source: "fenrirealm",
+              chapter_count: null,
+              counts: {},
+            }),
+            makeNovel({
+              id: "indexed-zero",
+              title: "Indexed Zero",
+              source: "novelight",
+              chapter_count: 0,
+              counts: {},
+            }),
+          ]),
+        ),
+      ),
+    );
+    renderApp();
+
+    const fenrir = await screen.findByRole("link", { name: /Fenrir Unknown/ });
+    expect(
+      within(fenrir).getByText("0 downloaded · total unknown"),
+    ).toBeInTheDocument();
+    expect(
+      within(fenrir).queryByText("0 / 0 chapters"),
+    ).not.toBeInTheDocument();
+
+    const zero = screen.getByRole("link", { name: /Indexed Zero/ });
+    expect(within(zero).getByText("0 / 0 chapters")).toBeInTheDocument();
+  });
+
   it("filters by search, source, and status, then clears", async () => {
     const requests: URL[] = [];
     server.use(

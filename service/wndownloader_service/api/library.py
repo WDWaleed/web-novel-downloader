@@ -14,6 +14,7 @@ from service.wndownloader_service.api.deps import (
     AdapterFactory,
     AdapterFactoryDep,
     ContextDep,
+    CoverFetcherDep,
     PreviewsDep,
 )
 from service.wndownloader_service.api.previews import PreviewEntry
@@ -33,6 +34,7 @@ from service.wndownloader_service.api.schemas import (
     PreviewRequest,
     RebuildRequest,
     UpdateRequest,
+    row_capabilities,
 )
 from service.wndownloader_service.api.streaming import stream_file
 from service.wndownloader_service.checks import next_check_time
@@ -53,6 +55,7 @@ from service.wndownloader_service.core.types import (
 from service.wndownloader_service.models import NovelRow
 from service.wndownloader_service.presentation import (
     MAX_COVER_BYTES,
+    cache_source_cover,
     fetch_remote_cover,
     remove_css,
     remove_local_cover,
@@ -62,6 +65,10 @@ from service.wndownloader_service.presentation import (
     store_source_cover,
 )
 from service.wndownloader_service.repositories import CHAPTER_STATES
+from service.wndownloader_service.sources import (
+    create_adapter,
+    source_capabilities,
+)
 from utils import detect_source
 
 logger = logging.getLogger(__name__)
@@ -74,6 +81,7 @@ EPUB_MEDIA_TYPE = "application/epub+zip"
 @router.get("/library", response_model=LibraryOut)
 def list_library(
     context: ContextDep,
+    adapter_factory: AdapterFactoryDep,
     q: Annotated[str | None, Query(max_length=200)] = None,
     source: Annotated[
         str | None,
@@ -94,9 +102,19 @@ def list_library(
         offset=offset,
     )
     counts = context.chapters.counts_for_novels(row.id for row in rows)
+    capabilities_by_source: dict[str, SourceCapabilities | None] = {}
+    for row in rows:
+        if row.source not in capabilities_by_source:
+            capabilities_by_source[row.source] = _capabilities(
+                adapter_factory, row.source
+            )
     return LibraryOut(
         items=[
-            NovelOut.from_row(row, counts.get(row.id, {}))
+            NovelOut.from_row(
+                row,
+                counts.get(row.id, {}),
+                capabilities=capabilities_by_source[row.source],
+            )
             for row in rows
         ],
         total=total,
@@ -128,6 +146,7 @@ def add_novel(
     context: ContextDep,
     previews: PreviewsDep,
     adapter_factory: AdapterFactoryDep,
+    cover_fetcher: CoverFetcherDep,
 ) -> NovelOut:
     """Add a novel from a live preview token or a freshly fetched URL."""
     preview: PreviewEntry | None = None
@@ -177,6 +196,9 @@ def add_novel(
     except BaseException:
         context.novels.delete(novel.id)
         raise
+    cached = cache_source_cover(context, novel, fetcher=cover_fetcher)
+    if cached is not None:
+        novel = cached
     if preview is not None:
         previews.remove(preview.token)
     context.events.append(
@@ -524,11 +546,17 @@ def _preview_out(
     duplicate = None
     if existing is not None:
         counts = context.chapters.counts(existing.id)
+        existing_capabilities = row_capabilities(existing, entry.capabilities)
         duplicate = DuplicateNovelOut(
             id=existing.id,
             title=existing.title,
             author=existing.author,
-            chapter_count=sum(counts.values()),
+            chapter_count=(
+                sum(counts.values())
+                if existing_capabilities is not None
+                and existing_capabilities.has_index
+                else None
+            ),
         )
     return NovelPreviewOut.from_metadata(
         token=entry.token,
@@ -586,6 +614,8 @@ def _novel_out(
 def _capabilities(
     adapter_factory: AdapterFactory, source: str
 ) -> SourceCapabilities | None:
+    if adapter_factory is create_adapter:
+        return source_capabilities(source)
     try:
         adapter = adapter_factory(source)
     except UnsupportedCapability:

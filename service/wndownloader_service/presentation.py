@@ -156,6 +156,72 @@ def store_source_cover(
     return updated or novel
 
 
+def cache_source_cover(
+    context: AppContext,
+    novel: NovelRow,
+    *,
+    fetcher: CoverFetcher = fetch_remote_cover,
+) -> NovelRow | None:
+    """Best-effort download and store of ``novel.cover_url``.
+
+    Returns the updated row when a source cover was stored, otherwise ``None``
+    while leaving the novel unchanged. Invalid URLs and fetch/store failures are
+    logged and never fail the caller.
+    """
+    raw_url = (novel.cover_url or "").strip()
+    if not raw_url:
+        return None
+    parts = urlsplit(raw_url)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        logger.info(
+            "Skipping non-HTTP(S) source cover URL for %s: %s",
+            novel.id,
+            raw_url,
+        )
+        return None
+    try:
+        fetched = fetcher(raw_url)
+    except Exception:
+        logger.exception("Source cover download failed for %s.", novel.id)
+        return None
+    if fetched is None:
+        logger.info("Could not cache the source cover for %s.", novel.id)
+        return None
+    data, suffix = fetched
+    try:
+        return store_source_cover(context, novel, data, suffix=suffix)
+    except Exception:
+        logger.exception("Could not store the source cover for %s.", novel.id)
+        return None
+
+
+def backfill_source_covers(
+    context: AppContext,
+    *,
+    fetcher: CoverFetcher = fetch_remote_cover,
+    limit: int = 25,
+) -> int:
+    """Cache missing source covers for existing novels in one bounded pass.
+
+    Rows with a local override or an already cached source cover are excluded,
+    which keeps the pass idempotent and preserves local precedence. Each stored
+    cover emits a ``library_changed`` event. Returns the number stored.
+    """
+    stored = 0
+    rows = context.novels.list_missing_source_covers(limit=limit)
+    for novel in rows:
+        updated = cache_source_cover(context, novel, fetcher=fetcher)
+        if updated is None:
+            continue
+        stored += 1
+        context.events.append(
+            "library_changed",
+            novel_id=novel.id,
+            data={"action": "cover", "origin": "source"},
+        )
+    return stored
+
+
 def remove_local_cover(context: AppContext, novel: NovelRow) -> NovelRow:
     """Delete the local override and fall back to the source cover."""
     if novel.cover_local_path:

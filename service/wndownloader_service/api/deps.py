@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 from service.wndownloader_service.api.previews import PreviewStore
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.core.protocol import SourceAdapter
+from service.wndownloader_service.presentation import CoverFetcher
 
 AdapterFactory = Callable[[str], SourceAdapter]
 
@@ -31,6 +32,12 @@ def get_adapter_factory(request: Request) -> AdapterFactory:
     return factory
 
 
+def get_cover_fetcher(request: Request) -> CoverFetcher:
+    fetcher: CoverFetcher = request.app.state.cover_fetcher
+    return fetcher
+
+
 ContextDep = Annotated[AppContext, Depends(get_context)]
 PreviewsDep = Annotated[PreviewStore, Depends(get_previews)]
 AdapterFactoryDep = Annotated[AdapterFactory, Depends(get_adapter_factory)]
+CoverFetcherDep = Annotated[CoverFetcher, Depends(get_cover_fetcher)]

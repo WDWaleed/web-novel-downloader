@@ -1,11 +1,15 @@
 """Fenrir Realm service adapter.
 
-Fenrir has no remote chapter index, so the adapter plans a bounded sequential
-probe range and surfaces the parser's explicit end marker and transient gaps
-as typed control signals.
+The rendered chapter grid is parsed into a chapter index for display counts and
+selection when it is available. Update checks and delta downloads remain
+disabled until stable chapter identity, missing chapters, and pagination are
+validated, so the adapter keeps the bounded sequential probe fallback for
+loading, unavailable, or legacy pages.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 import fenrirealm.config as fenrir_config
 from fenrirealm.fetcher import (
@@ -14,8 +18,10 @@ from fenrirealm.fetcher import (
     fetch_series_page_html,
 )
 from fenrirealm.parser import (
+    FenrirChapterIndexState,
     is_end_of_series,
     parse_fenrirealm_chapter,
+    parse_fenrirealm_chapter_index_state,
     parse_fenrirealm_series_info,
 )
 from parser import Chapter, NovelInfo
@@ -34,25 +40,27 @@ from service.wndownloader_service.core.types import (
     SourceCapabilities,
     SourceName,
 )
-from service.wndownloader_service.sources.common import content_hash
+from service.wndownloader_service.sources.common import content_hash, page_slice
 from utils import extract_novel_slug
 
 DEFAULT_PROBE_WINDOW = 500
 
 
 class FenrirAdapter:
-    """Sequential adapter with stable local ordinals but no remote index."""
+    """Rendered-grid index adapter with a bounded sequential probe fallback."""
 
     name: SourceName = "fenrirealm"
     capabilities = SourceCapabilities(
-        has_index=False,
+        has_index=True,
         has_stable_ids=False,
         supports_diff_update=False,
         supports_build_only=True,
         supports_list_only=False,
         update_note=(
-            "Fenrir Realm has no remote chapter index, so update checks and "
-            "delta downloads are unavailable."
+            "Fenrir Realm's rendered chapter grid provides chapter counts and "
+            "selection, but stable chapter IDs, missing chapters, and "
+            "pagination are not yet validated, so update checks and delta "
+            "downloads are unavailable."
         ),
     )
 
@@ -60,12 +68,19 @@ class FenrirAdapter:
         if probe_window < 1:
             raise ValueError("probe_window must be at least 1")
         self.probe_window = probe_window
+        self.capabilities = FenrirAdapter.capabilities
+        self._index_cache: dict[
+            str, tuple[NovelMetadata, FenrirChapterIndexState]
+        ] = {}
 
     def fetch_metadata(self, url: str) -> NovelMetadata:
         canonical_url = _series_url(url)
         try:
             html = fetch_series_page_html(canonical_url)
             info = parse_fenrirealm_series_info(html, canonical_url)
+            index_state = parse_fenrirealm_chapter_index_state(
+                html, canonical_url
+            )
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         except Exception as exc:
@@ -73,15 +88,41 @@ class FenrirAdapter:
                 f"Fenrir Realm metadata fetch failed: {exc}",
                 details={"url": url, "error_type": type(exc).__name__},
             ) from exc
-        return _metadata(info)
+        metadata = _metadata(info, index_state)
+        self._index_cache[canonical_url] = (metadata, index_state)
+        self.capabilities = (
+            FenrirAdapter.capabilities
+            if index_state.available
+            else replace(FenrirAdapter.capabilities, has_index=False)
+        )
+        return metadata
 
     def fetch_index(
         self, url: str, metadata: NovelMetadata
     ) -> list[ChapterRef]:
-        raise UnsupportedCapability(
-            "unsupported_capability: Fenrir Realm has no remote chapter index.",
-            details={"source": self.name, "url": url},
-        )
+        canonical_url = _series_url(url)
+        cached = self._index_cache.get(canonical_url)
+        if cached is None:
+            self.fetch_metadata(canonical_url)
+            cached = self._index_cache.get(canonical_url)
+        if cached is None:
+            raise UnsupportedCapability(
+                "unsupported_capability: Fenrir Realm's rendered chapter grid "
+                "is unavailable.",
+                details={"source": self.name, "url": url},
+            )
+        _, index_state = cached
+        if not index_state.available or not self.capabilities.has_index:
+            raise UnsupportedCapability(
+                "unsupported_capability: Fenrir Realm's rendered chapter grid "
+                "is unavailable.",
+                details={
+                    "source": self.name,
+                    "url": url,
+                    "status": index_state.status,
+                },
+            )
+        return self._index_refs(index_state)
 
     def plan_chapters(
         self,
@@ -99,6 +140,13 @@ class FenrirAdapter:
         if include_locked:
             raise UnsupportedCapability(
                 "unsupported_capability: Fenrir Realm has no locked chapters."
+            )
+        index_state = self._state_for(metadata)
+        if index_state.available:
+            return page_slice(
+                self._index_refs(index_state),
+                start=start,
+                max_chapters=max_chapters,
             )
         first = max(1, start)
         count = (
@@ -153,6 +201,40 @@ class FenrirAdapter:
     def close(self) -> None:
         close_browser()
 
+    def _state_for(self, metadata: NovelMetadata) -> FenrirChapterIndexState:
+        canonical_url = _series_url(metadata.source_url)
+        cached = self._index_cache.get(canonical_url)
+        if cached is not None:
+            return cached[1]
+        marker = metadata.metadata.get("index_available")
+        status = str(metadata.metadata.get("index_status") or "")
+        if marker is False or marker is None:
+            return FenrirChapterIndexState("unavailable")
+        if status == "loading":
+            return FenrirChapterIndexState("loading")
+        if status == "empty":
+            return FenrirChapterIndexState("empty")
+        if marker is True:
+            self.fetch_metadata(canonical_url)
+            cached = self._index_cache.get(canonical_url)
+            if cached is not None:
+                return cached[1]
+        return FenrirChapterIndexState("unavailable")
+
+    @staticmethod
+    def _index_refs(state: FenrirChapterIndexState) -> list[ChapterRef]:
+        return [
+            ChapterRef(
+                source_chapter_id=str(entry.chapter_number),
+                ordinal=ordinal,
+                volume=0,
+                chapter_number=str(entry.chapter_number),
+                title=entry.label or f"Ch. {entry.chapter_number}",
+                source_url=entry.source_url,
+            )
+            for ordinal, entry in enumerate(state.entries, start=1)
+        ]
+
 
 def _series_url(url: str) -> str:
     raw = (url or "").strip().rstrip("/")
@@ -165,12 +247,30 @@ def _series_url(url: str) -> str:
     return f"{fenrir_config.BASE_URL}/series/{slug}"
 
 
-def _metadata(info: NovelInfo) -> NovelMetadata:
+def _metadata(
+    info: NovelInfo,
+    index_state: FenrirChapterIndexState | None = None,
+) -> NovelMetadata:
     slug = extract_novel_slug(
         info.url,
         title=info.title,
         default_slug=fenrir_config.SERIES_SLUG,
     )
+    metadata = {
+        "series_slug": slug,
+        "first_chapter": fenrir_config.FIRST_CHAPTER,
+        "status": info.status,
+        "genres": list(info.genres),
+        "tags": list(info.tags),
+        "translators": list(info.translators),
+        "total_chapters": info.total_chapters,
+        "free_chapter_range": info.free_chapter_range,
+        "first_chapter_title": info.first_chapter_title,
+        "latest_chapter_title": info.latest_chapter_title,
+    }
+    if index_state is not None:
+        metadata["index_available"] = index_state.available
+        metadata["index_status"] = index_state.status
     return NovelMetadata(
         source="fenrirealm",
         source_novel_id=info.book_id or slug,
@@ -181,16 +281,7 @@ def _metadata(info: NovelInfo) -> NovelMetadata:
         cover_url=info.cover_url or None,
         language="en",
         slug=slug,
-        metadata={
-            "series_slug": slug,
-            "first_chapter": fenrir_config.FIRST_CHAPTER,
-            "status": info.status,
-            "genres": list(info.genres),
-            "tags": list(info.tags),
-            "translators": list(info.translators),
-            "total_chapters": info.total_chapters,
-            "free_chapter_range": info.free_chapter_range,
-        },
+        metadata=metadata,
     )
 
 

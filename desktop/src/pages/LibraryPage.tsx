@@ -460,6 +460,7 @@ function NovelBody({ novel }: { novel: Novel }) {
   const failed = novel.counts.failed ?? 0;
   const status = statusMeta(novel.status);
   const source = sourceMeta(novel.source);
+  const total = novel.chapter_count;
 
   return (
     <div className="novel-body">
@@ -471,9 +472,15 @@ function NovelBody({ novel }: { novel: Novel }) {
       <div className="novel-stats">
         <span
           className="novel-stat"
-          title={`${complete} complete of ${novel.chapter_count} chapters`}
+          title={
+            total === null
+              ? `${complete} downloaded; total chapters unknown`
+              : `${complete} complete of ${total} chapters`
+          }
         >
-          {complete} / {novel.chapter_count} chapters
+          {total === null
+            ? `${complete} downloaded · total unknown`
+            : `${complete} / ${total} chapters`}
         </span>
         {failed > 0 ? (
           <span className="novel-stat novel-stat--danger">

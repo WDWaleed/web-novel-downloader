@@ -140,17 +140,17 @@ export function NovelDetailPage() {
   const status = statusMeta(item.status);
   const source = sourceMeta(item.source);
   const capabilities = item.capabilities;
-  const canIndex = !capabilities || capabilities.has_index;
+  const canDiff = !capabilities || capabilities.supports_diff_update;
   const total = item.chapter_count;
   const complete = item.counts.complete ?? 0;
   const failed = item.counts.failed ?? 0;
-  const missing = Math.max(0, total - complete);
+  const missing = total === null ? 0 : Math.max(0, total - complete);
   const busy = pending !== null;
-  const canCheck = !busy && canIndex;
-  const canUpdate = !busy && canIndex && total > 0;
+  const canCheck = !busy && canDiff;
+  const canUpdate = !busy && canDiff && total !== null && total > 0;
   const canDownload =
-    !busy && (total === 0 || missing > 0 || failed > 0);
-  const canRebuild = !busy && total > 0 && complete > 0;
+    !busy && (total === null || total === 0 || missing > 0 || failed > 0);
+  const canRebuild = !busy && complete > 0;
   const canOpen = !busy && Boolean(item.epub_path);
   const canReveal = !busy && Boolean(paths.data?.novels_root);
 
@@ -314,7 +314,11 @@ export function NovelDetailPage() {
             <span className="badge badge--success">
               {complete} complete
             </span>
-            {missing > 0 ? (
+            {total === null ? (
+              <span className="badge badge--muted">
+                Total chapters unknown
+              </span>
+            ) : missing > 0 ? (
               <span className="badge badge--muted">
                 {missing} {pluralize(missing, "chapter")} missing
               </span>
@@ -333,9 +337,9 @@ export function NovelDetailPage() {
               }
               disabled={!canCheck}
               title={
-                canIndex
+                canDiff
                   ? "Check the source for new chapters."
-                  : "This source does not expose a remote chapter index."
+                  : "This source does not support update checks."
               }
             >
               {pending === "check" ? (
@@ -356,7 +360,9 @@ export function NovelDetailPage() {
               disabled={!canDownload}
               title={
                 canDownload
-                  ? "Download chapters that are not complete."
+                  ? total === null
+                    ? "Download chapters sequentially from the source."
+                    : "Download chapters that are not complete."
                   : "All indexed chapters are already downloaded."
               }
             >
@@ -377,9 +383,9 @@ export function NovelDetailPage() {
               }
               disabled={!canUpdate}
               title={
-                canIndex && total > 0
+                canDiff && total !== null && total > 0
                   ? "Check for and download new chapters."
-                  : "Updates require a chapter index."
+                  : "Updates require update-check support and a known chapter index."
               }
             >
               {pending === "update" ? (

@@ -228,6 +228,23 @@ class NovelRepository:
         total = int(total_row[0]) if total_row is not None else 0
         return [NovelRow.from_row(row) for row in rows], total
 
+    def list_missing_source_covers(self, *, limit: int = 25) -> list[NovelRow]:
+        """Return rows with a source URL but no cached source or local cover."""
+        bounded = max(1, min(limit, 100))
+        with self._read() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM novels
+                WHERE cover_url IS NOT NULL AND TRIM(cover_url) != ''
+                  AND (cover_source_path IS NULL OR TRIM(cover_source_path) = '')
+                  AND (cover_local_path IS NULL OR TRIM(cover_local_path) = '')
+                ORDER BY created_at ASC, rowid ASC
+                LIMIT ?
+                """,
+                (bounded,),
+            ).fetchall()
+        return [NovelRow.from_row(row) for row in rows]
+
     def counts_by_status(self) -> dict[str, int]:
         counts = {status: 0 for status in NOVEL_STATUSES}
         with self._read() as connection:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -66,7 +67,7 @@ class DuplicateNovelOut(ApiModel):
     id: str
     title: str
     author: str
-    chapter_count: int
+    chapter_count: int | None
 
 
 class NovelPreviewOut(ApiModel):
@@ -242,7 +243,7 @@ class NovelOut(ApiModel):
     export_mode: str
     export_formats: str
     metadata: dict[str, Any]
-    chapter_count: int
+    chapter_count: int | None
     counts: dict[str, int]
     created_at: str
     updated_at: str
@@ -256,6 +257,8 @@ class NovelOut(ApiModel):
         *,
         capabilities: SourceCapabilities | None = None,
     ) -> NovelOut:
+        metadata = _loads_object(row.metadata_json)
+        effective = row_capabilities(row, capabilities, metadata=metadata)
         return cls(
             id=row.id,
             source=row.source,
@@ -282,14 +285,18 @@ class NovelOut(ApiModel):
             epub_updated_at=row.epub_updated_at,
             export_mode=row.export_mode,
             export_formats=row.export_formats,
-            metadata=_loads_object(row.metadata_json),
-            chapter_count=sum(counts.values()),
+            metadata=metadata,
+            chapter_count=(
+                sum(counts.values())
+                if effective is not None and effective.has_index
+                else None
+            ),
             counts=counts,
             created_at=row.created_at,
             updated_at=row.updated_at,
             capabilities=(
-                CapabilitiesOut.from_capabilities(capabilities)
-                if capabilities is not None
+                CapabilitiesOut.from_capabilities(effective)
+                if effective is not None
                 else None
             ),
         )
@@ -513,6 +520,25 @@ def clean_epub_filename(value: str | None) -> str | None:
     if stem.casefold() in {name.casefold() for name in _RESERVED_WINDOWS_NAMES}:
         raise ValueError("EPUB filename is reserved on Windows.")
     return cleaned
+
+
+def row_capabilities(
+    row: NovelRow,
+    capabilities: SourceCapabilities | None,
+    *,
+    metadata: dict[str, Any] | None = None,
+) -> SourceCapabilities | None:
+    """Narrow capabilities for rows whose persisted Fenrir grid was unknown."""
+    if capabilities is None or not capabilities.has_index:
+        return capabilities
+    if metadata is None:
+        metadata = _loads_object(row.metadata_json)
+    index_available = metadata.get("index_available")
+    if index_available is False:
+        return replace(capabilities, has_index=False)
+    if row.source == "fenrirealm" and index_available is not True:
+        return replace(capabilities, has_index=False)
+    return capabilities
 
 
 def _cover_origin(row: NovelRow) -> Literal["local", "source"] | None:

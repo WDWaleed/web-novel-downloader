@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 
 import fenrirealm.fetcher as fenrir_fetcher
@@ -10,6 +11,7 @@ from browser import BrowserTimeoutError, PersistentBrowserSession
 from fenrirealm.config import SELECTOR_CONTENT
 
 LIVE_TESTS_ENABLED = os.environ.get("WNDOWNLOADER_LIVE_TESTS") == "1"
+FENRIR_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "fenrirealm"
 
 
 class FakeLocator:
@@ -359,6 +361,97 @@ class TestInjectedSourceSessions(BrowserSessionTestCase):
         after_navigation = calls["kwargs"]["after_navigation"]
         after_navigation(ready_page)
         self.assertEqual(len(ready_page.evaluated), 1)
+
+    def test_fenrir_series_page_fetch_waits_for_rendered_grid_or_empty_state(self):
+        calls = {}
+
+        class RecordingSession:
+            def fetch_html(self, url, **kwargs):
+                calls["url"] = url
+                calls["kwargs"] = kwargs
+                return "<html>series</html>"
+
+        url = "https://fenrirealm.com/series/absolute-regression"
+        html = fenrir_fetcher.fetch_series_page_html(
+            url, timeout=2468, session=RecordingSession()
+        )
+
+        self.assertEqual(html, "<html>series</html>")
+        self.assertEqual(calls["url"], url)
+        self.assertEqual(calls["kwargs"]["timeout_ms"], 2468)
+        is_ready = calls["kwargs"]["is_ready"]
+        page = FakePage()
+
+        rendered = (
+            FENRIR_FIXTURE_DIR / "series_absolute_regression_rendered.html"
+        ).read_text(encoding="utf-8")
+        self.assertTrue(is_ready(page, rendered))
+
+        loaded_empty = (
+            FENRIR_FIXTURE_DIR / "series_loaded_empty.html"
+        ).read_text(encoding="utf-8")
+        self.assertTrue(is_ready(page, loaded_empty))
+
+        legacy_links = (
+            '<div class="chapter-list">'
+            '<a href="/series/absolute-regression/1">1</a></div>'
+        )
+        self.assertTrue(is_ready(page, legacy_links))
+
+        skeleton = (
+            FENRIR_FIXTURE_DIR / "series_loading_skeleton.html"
+        ).read_text(encoding="utf-8")
+        self.assertFalse(is_ready(page, skeleton))
+        self.assertFalse(is_ready(page, "<html><h1>No grid yet</h1></html>"))
+        captured_legacy = (
+            FENRIR_FIXTURE_DIR / "series_absolute_regression.html"
+        ).read_text(encoding="utf-8")
+        self.assertFalse(is_ready(page, captured_legacy))
+
+        challenge = FakePage(
+            counts={"[data-testid='unlock-visible-challenge']": 1}
+        )
+        self.assertFalse(is_ready(challenge, rendered))
+
+    def test_fenrir_series_page_fetch_times_out_to_final_html_for_probe_fallback(self):
+        skeleton = (
+            FENRIR_FIXTURE_DIR / "series_loading_skeleton.html"
+        ).read_text(encoding="utf-8")
+        page = FakePage(html=skeleton)
+        playwright = FakePlaywright(lambda: FakeContext(page))
+        session = self.make_session(playwright=playwright)
+        url = "https://fenrirealm.com/series/absolute-regression"
+
+        html = fenrir_fetcher.fetch_series_page_html(
+            url, timeout=0, session=session
+        )
+
+        self.assertEqual(html, skeleton)
+        self.assertEqual(
+            page.goto_calls,
+            [
+                (
+                    url,
+                    {"wait_until": "domcontentloaded", "timeout": 0},
+                )
+            ],
+        )
+        self.assertEqual(page.closed, 1)
+
+        rendered = (
+            FENRIR_FIXTURE_DIR / "series_absolute_regression_rendered.html"
+        ).read_text(encoding="utf-8")
+        ready_page = FakePage(html=rendered)
+        ready_session = self.make_session(
+            playwright=FakePlaywright(lambda: FakeContext(ready_page))
+        )
+        self.assertEqual(
+            fenrir_fetcher.fetch_series_page_html(
+                url, timeout=0, session=ready_session
+            ),
+            rendered,
+        )
+        self.assertEqual(ready_page.closed, 1)
 
 
 @unittest.skipUnless(

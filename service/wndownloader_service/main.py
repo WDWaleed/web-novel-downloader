@@ -6,6 +6,7 @@ envelopes, and graceful shutdown. Library/job routes arrive in M5.4 and M5.5.
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -21,6 +22,11 @@ from service.wndownloader_service.api.previews import PreviewStore
 from service.wndownloader_service.config import ServiceConfig
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.db import Database
+from service.wndownloader_service.presentation import (
+    CoverFetcher,
+    backfill_source_covers,
+    fetch_remote_cover,
+)
 from service.wndownloader_service.scheduler import JobScheduler
 from service.wndownloader_service.sources import create_adapter
 from service.wndownloader_service.worker import JobWorker, ServiceJobExecutor
@@ -28,6 +34,8 @@ from service.wndownloader_service.worker import JobWorker, ServiceJobExecutor
 CORS_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type", "X-Request-ID", "Range"]
 CORS_EXPOSE = ["X-Request-ID", "Content-Range", "Accept-Ranges"]
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -37,6 +45,7 @@ def create_app(
     token: str | None = None,
     start_background: bool = True,
     adapter_factory: AdapterFactory = create_adapter,
+    cover_fetcher: CoverFetcher = fetch_remote_cover,
     previews: PreviewStore | None = None,
 ) -> FastAPI:
     """Create the app without downloading, opening a browser, or blocking."""
@@ -44,7 +53,9 @@ def create_app(
     context = AppContext.create(settings, database)
     bearer_token = settings.api_token if token is None else token
     executor = ServiceJobExecutor(
-        context, adapter_factory=adapter_factory
+        context,
+        adapter_factory=adapter_factory,
+        cover_fetcher=cover_fetcher,
     )
     worker = JobWorker(context, executor=executor) if start_background else None
     scheduler = (
@@ -55,9 +66,22 @@ def create_app(
         else None
     )
 
+    def backfill_covers() -> None:
+        try:
+            backfill_source_covers(context, fetcher=cover_fetcher)
+        except Exception:
+            logger.exception("Source cover backfill failed.")
+
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         context.initialize()
+        backfill = threading.Thread(
+            target=backfill_covers,
+            name="wndownloader-cover-backfill",
+            daemon=True,
+        )
+        application.state.cover_backfill = backfill
+        backfill.start()
         if worker is not None:
             worker.start()
         if scheduler is not None:
@@ -89,6 +113,8 @@ def create_app(
     app.state.stopping = False
     app.state.previews = previews if previews is not None else PreviewStore()
     app.state.adapter_factory = adapter_factory
+    app.state.cover_fetcher = cover_fetcher
+    app.state.cover_backfill = None
     app.state.worker = worker
     app.state.scheduler = scheduler
 

@@ -16,6 +16,10 @@ from fenrirealm.config import (
     SELECTOR_CONTENT,
     USER_DATA_DIR,
 )
+from fenrirealm.parser import (
+    has_fenrirealm_legacy_chapter_links,
+    parse_fenrirealm_chapter_index_state,
+)
 from source_config import resolve_pacing as _resolve_source_pacing
 
 logger = logging.getLogger(__name__)
@@ -116,19 +120,27 @@ def fetch_series_page_html(
 ) -> str:
     """
     Navigate to a Fenrir Realm series overview URL and return fully rendered HTML.
-    Waits for the series title heading to appear (or times out gracefully).
-    Used for --info lookups on series pages (e.g. https://fenrirealm.com/series/<slug>).
+    Waits for the visible chapter grid or an explicit loaded-empty state while
+    treating loading skeletons as not ready. Falls back to legacy chapter-list
+    markup or, on the bounded timeout, returns the final HTML for sequential
+    probing.
     """
     browser = session or _session
 
-    def is_ready(page: Any, _html: str) -> bool:
+    def is_ready(page: Any, html: str) -> bool:
         if _challenge_visible(page):
             return False
-        # The series page is ready when an h1 or series-title element exists.
-        return (
-            page.locator("h1").count() > 0
-            or page.locator(".series-title").count() > 0
-        )
+        try:
+            state = parse_fenrirealm_chapter_index_state(html, url)
+        except Exception:
+            return False
+        if state.available:
+            return True
+        if state.status == "unavailable" and has_fenrirealm_legacy_chapter_links(
+            html
+        ):
+            return True
+        return False
 
     html = browser.fetch_html(
         url,

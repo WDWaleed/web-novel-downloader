@@ -10,6 +10,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from service.wndownloader_service.core.engine import Engine, JobResult
 from service.wndownloader_service.core.errors import (
@@ -21,6 +22,7 @@ from service.wndownloader_service.core.errors import (
     UnsupportedCapability,
 )
 from service.wndownloader_service.core.events import JobEvent
+from service.wndownloader_service.core.protocol import SourceAdapter
 from service.wndownloader_service.core.types import (
     ChapterContent,
     ChapterRef,
@@ -28,9 +30,11 @@ from service.wndownloader_service.core.types import (
     SourceCapabilities,
     SourceName,
 )
+from service.wndownloader_service.sources import FenrirAdapter
 
 NOVEL_URL = "https://novelight.net/book/fake-novel"
 FENRIR_URL = "https://fenrirealm.com/series/absolute-regression"
+FENRIR_FIXTURE_DIR = Path(__file__).parents[1] / "fixtures" / "fenrirealm"
 
 INDEXED_CAPABILITIES = SourceCapabilities(
     has_index=True,
@@ -232,7 +236,7 @@ class EngineTestBase(unittest.TestCase):
 
     def engine(
         self,
-        adapter: FakeAdapter,
+        adapter: SourceAdapter,
         builder: FakeEpubBuilder | None = None,
         *,
         job_id: str = "job-1",
@@ -486,6 +490,154 @@ class SequentialStopTests(EngineTestBase):
         self.assertEqual(adapter.fetched, ["1", "2", "3", "4", "5"])
         self.assertEqual(result.saved, 2)
         self.assertEqual(result.failed, 3)
+
+
+class FenrirAdapterEngineTests(EngineTestBase):
+    """Engine behavior driven by the real rendered-grid Fenrir adapter."""
+
+    RENDERED_GRID = """
+    <html><body>
+      <h1>Absolute Regression</h1>
+      <div class="grid-chapter">
+        <a class="btn-chapter" href="/series/absolute-regression/1">
+          <div><span>Ch. 1</span></div>
+        </a>
+        <a class="btn-chapter" href="/series/absolute-regression/2">
+          <div><span>Ch. 2</span></div>
+        </a>
+        <a class="btn-chapter" href="/series/absolute-regression/3">
+          <div><span>Ch. 3</span></div>
+        </a>
+        <a class="btn-chapter" href="/series/absolute-regression/4">
+          <div><span>Ch. 4</span></div>
+        </a>
+        <a class="btn-chapter" href="/series/absolute-regression/6">
+          <div><span>Ch. 6</span></div>
+        </a>
+      </div>
+    </body></html>
+    """
+    GAP_HTML = "<html><body><h1>404 - Page Not Found</h1></body></html>"
+
+    def _chapter_html(self, number: str) -> str:
+        return (
+            '<html><body><div class="chapter-view">'
+            '<div class="text-center">'
+            f"<h2>Absolute Regression - Chapter {number}: Test</h2></div>"
+            f'<div class="reader-area"><p>Body {number}</p></div>'
+            "</div></body></html>"
+        )
+
+    def test_indexed_grid_keeps_downloading_past_consecutive_gaps(self) -> None:
+        adapter = FenrirAdapter()
+        fetched: list[str] = []
+
+        def fake_chapter(url: str) -> str:
+            number = url.rsplit("/", 1)[-1]
+            fetched.append(number)
+            if number in {"2", "3", "4"}:
+                return self.GAP_HTML
+            return self._chapter_html(number)
+
+        with patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_series_page_html",
+            return_value=self.RENDERED_GRID,
+        ), patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_chapter_html",
+            side_effect=fake_chapter,
+        ):
+            result = self.engine(adapter).download_selection(FENRIR_URL)
+
+        self.assertEqual(fetched, ["1", "2", "3", "4", "6"])
+        self.assertEqual((result.saved, result.failed), (2, 3))
+        self.assertEqual(result.status, "partial")
+        self.assertIsNone(result.reason)
+        self.assertTrue(adapter.capabilities.has_index)
+        self.assertFalse(adapter.capabilities.supports_diff_update)
+        novel_dir = self.library / "absolute-regression"
+        manifest = json.loads(
+            (novel_dir / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [record["chapter_id"] for record in manifest["chapters"]],
+            ["1", "6"],
+        )
+        self.assertTrue(
+            (novel_dir / "chapters" / "chapter_0001.html").is_file()
+        )
+        self.assertTrue(
+            (novel_dir / "chapters" / "chapter_0005.html").is_file()
+        )
+
+    def test_loaded_empty_grid_index_completes_without_downloading(self) -> None:
+        adapter = FenrirAdapter()
+        html = (
+            FENRIR_FIXTURE_DIR / "series_loaded_empty.html"
+        ).read_text(encoding="utf-8")
+        fetched: list[str] = []
+
+        with patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_series_page_html",
+            return_value=html,
+        ), patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_chapter_html",
+            side_effect=fetched.append,
+        ):
+            result = self.engine(adapter).download_selection(FENRIR_URL)
+
+        self.assertEqual(fetched, [])
+        self.assertEqual(result.outcomes, ())
+        self.assertEqual((result.saved, result.failed), (0, 0))
+        self.assertEqual(result.status, "complete")
+        self.assertIsNone(result.epub_path)
+        self.assertTrue(adapter.capabilities.has_index)
+
+    def test_loading_fallback_uses_sequential_plan_and_stops_at_max_gap(self) -> None:
+        adapter = FenrirAdapter(probe_window=6)
+        html = (
+            FENRIR_FIXTURE_DIR / "series_loading_skeleton.html"
+        ).read_text(encoding="utf-8")
+        fetched: list[str] = []
+
+        def fake_chapter(url: str) -> str:
+            number = url.rsplit("/", 1)[-1]
+            fetched.append(number)
+            if number in {"2", "3", "4"}:
+                return self.GAP_HTML
+            return self._chapter_html(number)
+
+        with patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_series_page_html",
+            return_value=html,
+        ), patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_chapter_html",
+            side_effect=fake_chapter,
+        ):
+            result = self.engine(adapter).download_selection(FENRIR_URL)
+
+        self.assertEqual(fetched, ["1", "2", "3", "4"])
+        self.assertEqual((result.saved, result.failed), (1, 3))
+        self.assertEqual(result.reason, "max_gap")
+        self.assertEqual(result.status, "partial")
+        self.assertFalse(adapter.capabilities.has_index)
+
+    def test_rendered_grid_adapter_rejects_check_and_update_modes(self) -> None:
+        adapter = FenrirAdapter()
+        engine = self.engine(adapter)
+
+        with patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_series_page_html",
+            return_value=self.RENDERED_GRID,
+        ) as fetch, patch(
+            "service.wndownloader_service.sources.fenrirealm.fetch_chapter_html"
+        ) as fetch_chapter:
+            with self.assertRaises(UnsupportedCapability):
+                engine.check_updates(FENRIR_URL)
+            with self.assertRaises(UnsupportedCapability):
+                engine.update_new(FENRIR_URL)
+
+        fetch.assert_not_called()
+        fetch_chapter.assert_not_called()
 
 
 class UpdateTests(EngineTestBase):
