@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 import argparse
+from typing import Optional
 
 # Ensure stdout/stderr use UTF-8 on Windows to avoid cp1252 UnicodeEncodeError
 # with Rich's spinner/box-drawing characters.
@@ -33,8 +34,14 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from epub_builder import build_epub, get_chapter_filepath, get_saved_chapter_files, save_chapter_file
+from epub_builder import (
+    build_epub,
+    get_chapter_write_path,
+    get_saved_chapter_files,
+    save_chapter_file,
+)
 from fenrirealm.config import (
+    BASE_URL,
     CHAPTER_URL_TEMPLATE,
     FIRST_CHAPTER,
     REQUEST_DELAY,
@@ -47,6 +54,7 @@ from fenrirealm.config import (
 from fenrirealm.fetcher import fetch_chapter_html, close_browser
 from fenrirealm.parser import parse_fenrirealm_chapter, is_end_of_series
 from fetcher import download_cover_image, sleep_with_jitter  # reuse existing rate-limiter
+from manifest import ManifestStore
 from utils import extract_novel_slug, resolve_output_dir, slugify
 
 console = Console(highlight=False, legacy_windows=False)
@@ -85,10 +93,19 @@ def _build_summary_table(rows: list[dict]) -> Table:
     return table
 
 
-def _is_chapter_cached(chapter_number: int, chapters_dir: str) -> bool:
-    """Return True if a chapter file already exists on disk and is non-empty."""
+def _is_chapter_cached(
+    chapter_number: int,
+    chapters_dir: str,
+    manifest: Optional[ManifestStore] = None,
+) -> bool:
+    """Return True when a chapter is cached and still matches its manifest record."""
+    if manifest is not None:
+        return manifest.is_complete(str(chapter_number))
+
     # Fenrir Realm chapters have no volume nesting (all in root chapters_dir)
-    path = get_chapter_filepath(chapter_number, output_dir=chapters_dir)
+    path = get_chapter_write_path(
+        chapter_number, output_dir=chapters_dir, use_volumes=False
+    )
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
@@ -112,6 +129,16 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
 
     chapters_dir = os.path.join(args.output_dir, "chapters")
     os.makedirs(chapters_dir, exist_ok=True)
+
+    manifest = ManifestStore(
+        args.output_dir,
+        source="fenrirealm",
+        source_novel_id=slug,
+        source_url=getattr(args, "url", None)
+        or f"{BASE_URL}/series/{SERIES_SLUG}",
+        title=args.title or "",
+        author=args.author or "",
+    )
 
     start_ch: int = getattr(args, "start_chapter", FIRST_CHAPTER)
     max_ch: int = getattr(args, "max_chapters", 0)   # 0 = unlimited
@@ -200,7 +227,9 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                 )
 
                 # Cache skip
-                if not force and _is_chapter_cached(chapter_number, chapters_dir):
+                if not force and _is_chapter_cached(
+                    chapter_number, chapters_dir, manifest
+                ):
                     logger.debug("Chapter %d already cached. Skipping.", chapter_number)
                     rows.append({
                         "ordinal": chapter_number,
@@ -282,7 +311,13 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
 
                 # Save
                 consecutive_misses = 0
-                save_chapter_file(chapter, output_dir=chapters_dir, lang=lang, use_volumes=False)
+                save_chapter_file(
+                    chapter,
+                    output_dir=chapters_dir,
+                    lang=lang,
+                    use_volumes=False,
+                    manifest=manifest,
+                )
                 rows.append({
                     "ordinal": chapter_number,
                     "chapter_number": chapter_number,

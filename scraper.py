@@ -31,11 +31,12 @@ from rich.table import Table
 import config
 from epub_builder import (
     build_epub,
-    get_chapter_filepath,
+    get_chapter_write_path,
     get_saved_chapter_files,
     save_chapter_file,
 )
 from fetcher import download_cover_image, fetch_json, fetch_page, sleep_with_jitter
+from manifest import ChapterLocation, ManifestStore
 from parser import (
     Chapter,
     ChapterMeta,
@@ -413,9 +414,29 @@ def filter_chapters(
     return result
 
 
-def is_chapter_downloaded(meta: ChapterMeta, ordinal: int, chapters_dir: str) -> bool:
-    """Check if the chapter file already exists on disk and is non-empty."""
-    path = get_chapter_filepath(ordinal, volume=meta.volume, output_dir=chapters_dir)
+def is_chapter_downloaded(
+    meta: ChapterMeta,
+    ordinal: int,
+    chapters_dir: str,
+    manifest: Optional[ManifestStore] = None,
+) -> bool:
+    """Check whether a chapter is already saved and still matches its record.
+
+    A manifest-backed check is keyed by the stable source chapter ID and
+    verifies the recorded path, size, and SHA-256. Without a manifest the
+    legacy positional non-empty check is retained for callers and tests.
+    """
+    if manifest is not None:
+        return manifest.is_complete(meta.chapter_id)
+
+    path = get_chapter_write_path(
+        ordinal,
+        volume=meta.volume,
+        raw_title=meta.raw_title,
+        display_title=meta.display_title,
+        output_dir=chapters_dir,
+        use_volumes=True,
+    )
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
@@ -778,9 +799,16 @@ def scrape_novel(args: argparse.Namespace) -> None:
     # If novel URL is specified for downloading, auto-fetch details to resolve IDs
     novel_description: Optional[str] = None
     novel_cover_url: Optional[str] = None
+    novel_url = getattr(args, "url", None) or (
+        config.BOOK_URL
+        if str(args.book_id) == str(config.BOOK_ID)
+        else ""
+    )
     if getattr(args, "url", None):
         with console.status("[bold cyan]Fetching novel details from URL...[/bold cyan]", spinner="dots"):
             info, _ = fetch_novel_details(args.url)
+            if info.url:
+                novel_url = info.url
             if info.book_id:
                 args.book_id = info.book_id
             if info.first_chapter_id:
@@ -811,6 +839,15 @@ def scrape_novel(args: argparse.Namespace) -> None:
 
     chapters_dir = os.path.join(args.output_dir, "chapters")
     os.makedirs(chapters_dir, exist_ok=True)
+
+    manifest = ManifestStore(
+        args.output_dir,
+        source="novelight",
+        source_novel_id=str(args.book_id),
+        source_url=novel_url,
+        title=args.title or "",
+        author=args.author or "",
+    )
 
     # Resolve cover image (Issue 7: automatic cover fetching and embedding)
     cover_image_path: Optional[str] = getattr(args, "cover", None)
@@ -907,6 +944,35 @@ def scrape_novel(args: argparse.Namespace) -> None:
             logger.warning("No chapters match the selected criteria.")
             return
 
+        # Chapter identity is the source ID; the ordinal is the full index
+        # position, not the filtered position, so filter changes cannot shift
+        # a cached chapter onto a different chapter's filename.
+        source_ordinals = {
+            ch.chapter_id: position
+            for position, ch in enumerate(all_chapters, start=1)
+        }
+        manifest.sync_index(
+            ChapterLocation(
+                chapter_id=ch.chapter_id,
+                ordinal=source_ordinals[ch.chapter_id],
+                volume=ch.volume,
+                chapter_number=ch.chapter_number,
+                title=ch.display_title,
+                source_url=ch.url,
+                file_path=manifest.relative_path(
+                    get_chapter_write_path(
+                        source_ordinals[ch.chapter_id],
+                        volume=ch.volume,
+                        raw_title=ch.raw_title,
+                        display_title=ch.display_title,
+                        output_dir=chapters_dir,
+                        use_volumes=has_volumes,
+                    )
+                ),
+            )
+            for ch in all_chapters
+        )
+
         # Phase 3: Download Loop
         progress = Progress(
             SpinnerColumn(),
@@ -931,16 +997,19 @@ def scrape_novel(args: argparse.Namespace) -> None:
         with progress:
             try:
                 for idx, meta in enumerate(target_chapters, start=args.start_chapter):
+                    ordinal = source_ordinals.get(meta.chapter_id, idx)
                     progress.update(
                         task_id,
-                        description=f"[cyan]Ch {idx:>4}[/cyan] [dim]Vol.{meta.volume} Ch.{meta.chapter_number}[/dim]",
+                        description=f"[cyan]Ch {ordinal:>4}[/cyan] [dim]Vol.{meta.volume} Ch.{meta.chapter_number}[/dim]",
                     )
 
                     # Check cache
-                    if not args.force and is_chapter_downloaded(meta, idx, chapters_dir):
+                    if not args.force and is_chapter_downloaded(
+                        meta, ordinal, chapters_dir, manifest=manifest
+                    ):
                         logger.debug("Chapter %s already exists. Skipping.", meta.display_title)
                         rows.append({
-                            "ordinal": idx,
+                            "ordinal": ordinal,
                             "volume": meta.volume,
                             "chapter_number": meta.chapter_number,
                             "title": meta.display_title,
@@ -962,17 +1031,23 @@ def scrape_novel(args: argparse.Namespace) -> None:
                                 meta.chapter_id,
                             )
                             rows.append({
-                                "ordinal": idx,
+                                "ordinal": ordinal,
                                 "volume": meta.volume,
                                 "chapter_number": meta.chapter_number,
                                 "title": meta.display_title,
                                 "status": STATUS_EMPTY,
                             })
                         else:
-                            chapter = parse_chapter(content_html, meta=meta, ordinal=idx)
-                            save_chapter_file(chapter, output_dir=chapters_dir, lang=args.lang, use_volumes=has_volumes)
+                            chapter = parse_chapter(content_html, meta=meta, ordinal=ordinal)
+                            save_chapter_file(
+                                chapter,
+                                output_dir=chapters_dir,
+                                lang=args.lang,
+                                use_volumes=has_volumes,
+                                manifest=manifest,
+                            )
                             rows.append({
-                                "ordinal": idx,
+                                "ordinal": ordinal,
                                 "volume": meta.volume,
                                 "chapter_number": meta.chapter_number,
                                 "title": chapter.display_title,
@@ -982,7 +1057,7 @@ def scrape_novel(args: argparse.Namespace) -> None:
                     except Exception as exc:
                         logger.error("Failed fetching chapter %s: %s", meta.display_title, exc)
                         rows.append({
-                            "ordinal": idx,
+                            "ordinal": ordinal,
                             "volume": meta.volume,
                             "chapter_number": meta.chapter_number,
                             "title": meta.display_title,

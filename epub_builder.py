@@ -23,6 +23,7 @@ from config import (
     EPUB_FILENAME,
     OUTPUT_DIR,
 )
+from manifest import ManifestStore, atomic_write_text
 from parser import (
     Chapter,
     ChapterMeta,
@@ -50,6 +51,45 @@ def get_chapter_filepath(
 
     filename = f"chapter_{chapter_number:04d}.html"
     return os.path.join(output_dir, filename)
+
+
+def uses_volume_layout(
+    volume: int = 0,
+    raw_title: str = "",
+    display_title: str = "",
+    use_volumes: bool = True,
+) -> bool:
+    """Return True when a chapter belongs in a ``vol_XX`` subdirectory."""
+    return bool(
+        use_volumes
+        and volume > 0
+        and ("vol" in (raw_title or "").lower() or "vol." in (display_title or "").lower())
+    )
+
+
+def get_chapter_write_path(
+    ordinal: int,
+    volume: int = 0,
+    raw_title: str = "",
+    display_title: str = "",
+    output_dir: str = CHAPTERS_DIR,
+    use_volumes: bool = True,
+) -> str:
+    """Return the path a chapter would be written to under the active layout.
+
+    Kept separate from :func:`get_chapter_filepath` so cache checks, manifest
+    paths, and the writer all agree on volume nesting.
+    """
+    if uses_volume_layout(
+        volume=volume,
+        raw_title=raw_title,
+        display_title=display_title,
+        use_volumes=use_volumes,
+    ):
+        return get_chapter_filepath(
+            ordinal, volume=volume, output_dir=output_dir
+        )
+    return get_chapter_filepath(ordinal, output_dir=output_dir)
 
 
 def extract_next_url_from_file(filepath: str) -> Optional[str]:
@@ -210,28 +250,36 @@ def save_chapter_file(
     output_dir: str = CHAPTERS_DIR,
     lang: str = BOOK_LANGUAGE,
     use_volumes: bool = True,
+    manifest: Optional[ManifestStore] = None,
 ) -> str:
     """
     Write a single chapter to an HTML file suitable for Pandoc compilation.
     When volume organization is active, chapters are nested under vol_XX directories
     and use <h2> tags so volume <h1> tags form a 2-level TOC in Pandoc.
+
+    The file is written to a temporary sibling and moved into place with
+    ``os.replace``. When ``manifest`` is supplied, the chapter is marked
+    complete only after that atomic replace succeeds.
     """
     vol = getattr(chapter, "volume", 0)
-    has_vol = bool(
-        use_volumes
-        and vol > 0
-        and ("vol" in chapter.raw_title.lower() or "vol." in chapter.display_title.lower())
+    has_vol = uses_volume_layout(
+        volume=vol,
+        raw_title=chapter.raw_title,
+        display_title=chapter.display_title,
+        use_volumes=use_volumes,
     )
-
-    if has_vol:
-        target_dir = os.path.join(output_dir, f"vol_{vol:02d}")
+    filepath = get_chapter_write_path(
+        chapter.ordinal,
+        volume=vol,
+        raw_title=chapter.raw_title,
+        display_title=chapter.display_title,
+        output_dir=output_dir,
+        use_volumes=use_volumes,
+    )
+    target_dir = os.path.dirname(filepath)
+    if target_dir:
         os.makedirs(target_dir, exist_ok=True)
-        filepath = get_chapter_filepath(chapter.ordinal, volume=vol, output_dir=output_dir)
-        heading_tag = "h2"
-    else:
-        os.makedirs(output_dir, exist_ok=True)
-        filepath = get_chapter_filepath(chapter.ordinal, output_dir=output_dir)
-        heading_tag = "h1"
+    heading_tag = "h2" if has_vol else "h1"
 
     next_meta = (
         f'\n    <meta name="next-chapter-url" content="{escape(chapter.next_url, quote=True)}">'
@@ -259,8 +307,9 @@ def save_chapter_file(
 </html>
 """
 
-    with open(filepath, "w", encoding="utf-8") as f:
-        f.write(html_content)
+    atomic_write_text(filepath, html_content)
+    if manifest is not None:
+        manifest.record_saved(chapter, filepath)
 
     logger.debug("Saved chapter %d to %s", chapter.ordinal, filepath)
     return os.path.abspath(filepath)

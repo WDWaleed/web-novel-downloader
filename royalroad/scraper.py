@@ -41,11 +41,12 @@ from rich.table import Table
 
 from epub_builder import (
     build_epub,
-    get_chapter_filepath,
+    get_chapter_write_path,
     get_saved_chapter_files,
     save_chapter_file,
 )
 from fetcher import download_cover_image
+from manifest import ChapterLocation, ManifestStore
 from parser import Chapter as SharedChapter
 from parser import ChapterMeta as SharedChapterMeta
 from royalroad.fetcher import (
@@ -119,9 +120,20 @@ def filter_royalroad_chapters(
     return result
 
 
-def _is_chapter_cached(ordinal: int, chapters_dir: str) -> bool:
-    """Return True when a non-empty chapter file already exists."""
-    path = get_chapter_filepath(ordinal, output_dir=chapters_dir)
+def _is_chapter_cached(
+    ordinal: int,
+    chapters_dir: str,
+    *,
+    chapter_id: str = "",
+    manifest: Optional[ManifestStore] = None,
+) -> bool:
+    """Return True when a chapter is cached and still matches its manifest record."""
+    if manifest is not None:
+        return manifest.is_complete(chapter_id)
+
+    path = get_chapter_write_path(
+        ordinal, output_dir=chapters_dir, use_volumes=False
+    )
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
@@ -364,6 +376,37 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
     os.makedirs(chapters_dir, exist_ok=True)
     _resolve_cover(args, info)
 
+    manifest = ManifestStore(
+        args.output_dir,
+        source="royalroad",
+        source_novel_id=info.fiction_id
+        or extract_novel_slug(url=info.url, title=args.title),
+        source_url=info.url,
+        title=args.title or "",
+        author=args.author or "",
+    )
+
+    # Refresh ordinals for the whole TOC and move cached files when the author
+    # reorders chapters. Identity remains the source chapter ID.
+    manifest.sync_index(
+        ChapterLocation(
+            chapter_id=meta.chapter_id,
+            ordinal=meta.ordinal,
+            volume=0,
+            chapter_number=str(meta.ordinal),
+            title=meta.title or f"Chapter {meta.ordinal}",
+            source_url=meta.chapter_url,
+            file_path=manifest.relative_path(
+                get_chapter_write_path(
+                    meta.ordinal,
+                    output_dir=chapters_dir,
+                    use_volumes=False,
+                )
+            ),
+        )
+        for meta in all_chapters
+    )
+
     force = bool(getattr(args, "force", False))
     lang = getattr(args, "lang", "en")
     delay = getattr(args, "delay", None)
@@ -409,7 +452,12 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                     ),
                 )
 
-                if not force and _is_chapter_cached(meta.ordinal, chapters_dir):
+                if not force and _is_chapter_cached(
+                    meta.ordinal,
+                    chapters_dir,
+                    chapter_id=meta.chapter_id,
+                    manifest=manifest,
+                ):
                     logger.debug(
                         "Chapter %s already cached. Skipping.", meta.title
                     )
@@ -436,6 +484,7 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                         output_dir=chapters_dir,
                         lang=lang,
                         use_volumes=False,
+                        manifest=manifest,
                     )
                     rows.append({
                         "ordinal": meta.ordinal,
