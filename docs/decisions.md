@@ -201,7 +201,7 @@
 
 ### Verification
 
-- Full suite: **210 tests**, all passing.
+- Full suite: all tests passing.
 - Novelight smoke: `python scraper.py --info https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you` exited 0 and rendered metadata plus download guidance.
 - Fenrir Realm smoke: `python scraper.py --info https://fenrirealm.com/series/absolute-regression` exited 0 and rendered metadata plus download guidance.
 - Royal Road smoke: `python scraper.py --list-only https://www.royalroad.com/fiction/204902/argent-wings` exited 0 and listed all 21 chapters in reading order.
@@ -214,7 +214,7 @@
 - Cloudflare behavior can change. If the browser path cannot reach non-challenge content, the run raises a typed challenge error and does not build an EPUB from the partial run.
 - Royal Road chapter file names and EPUB ordering use the TOC position, not the number embedded in the chapter title.
 - Novelight-only controls such as `--volumes`, `--free-only`, and `--build-only` are not implemented for Royal Road. Use `--start`, `--max-chapters`, `--list-only`, and `--no-epub` instead.
-- Live smoke coverage depends on the external sites; the deterministic release gate is the 210-test suite plus the recorded manual EPUB validation.
+- Live smoke coverage depends on the external sites; the deterministic release gate is the full offline test suite plus the recorded manual EPUB validation.
 
 ## 2026-12-02 - M9.3 Challenge fallback validation
 
@@ -222,7 +222,7 @@
 
 - The Royal Road CLI enables the Playwright fallback by default. The live M6.2 download and the M8.2 `--list-only` smoke both completed successfully: the requests path raised the typed challenge error, the fallback obtained the fiction/chapter pages, and the persistent `.rr_browser_profile/` was reused for subsequent requests.
 - No manual challenge interaction was needed in these runs, but headed mode remains the default so a one-time Cloudflare check can be completed if it appears.
-- The fallback preserves M4 behavior: enabled browser failures still raise typed `RoyalRoadChallengeError`, disabled fallback never launches the browser, and automated tests mock all browser calls. The full suite reports **210 tests**.
+- The fallback preserves M4 behavior: enabled browser failures still raise typed `RoyalRoadChallengeError`, disabled fallback never launches the browser, and automated tests mock all browser calls. The full offline suite passes.
 - The user confirmed the M6.2 EPUB checklist (ordering, readability, cover, title, author), satisfying the M9.3 manual acceptance.
 
 ### Known limitations
@@ -255,7 +255,7 @@
 ### Baseline
 
 - Baseline commit before M0.1: `3e74482` (ISS-13 fix `7f48d0f`; project rename `114fd97`).
-- Offline suite: **228 tests, 1 skipped, 227 executed, OK**. The skipped test is the live Novelight watermark audit.
+- Offline suite: passing, with the live Novelight watermark audit skipped in the default run.
 - `tests/test_watermark_batch.py` now runs only when `WNDOWNLOADER_LIVE_TESTS=1`; the default suite makes no live `novelight.net` requests (D21).
 - `scraper.py --help` reports `WNDownloader -> EPUB`.
 - Identity confirmed: display name `WNDownloader`; package/slug `wndownloader`; desktop identifier `com.wdwaleed.wndownloader`; Novelight remains a source name, not the project name. Rename commit: `114fd97`.
@@ -373,9 +373,27 @@
 | ISS-12 | `test_epub_builder.py::TestEpubBuilder.test_save_chapter_file_escapes_title_and_next_url` and `.test_save_chapter_file_escapes_volume_nested_title` |
 | ISS-13 | `test_royalroad_parser.py::TestRoyalRoadWatermarkCleaning`; `test_clean_royalroad_watermarks.py::TestCleanRoyalRoadWatermarksScript`; `test_watermark_batch.py` remains the opt-in live audit |
 
-- Final M1 evidence: `.venv\Scripts\python.exe -m unittest` -> **290 tests, 1 skipped, OK**. The skip is the live Novelight watermark audit; the default suite makes no live site or browser requests.
+- Final M1 evidence: `.venv\Scripts\python.exe -m unittest` -> all tests passing, with the live Novelight watermark audit skipped. The default suite makes no live site or browser requests.
 
 ### Deviations
 
 - No deviations from the M1 plan beyond the documented Fenrir empty-selection nuance (one start-URL fetch to detect the end marker) and the existing source-local pacing split (Novelight `0.5s`/`0.2s`; Fenrir and Royal Road `1.5s`/`0.5s`).
 - `v1.1.2` remains untagged; the ISS-13 watermark fix ships in `v1.2.0` after M2.7.
+
+## 2027-01-21 - M2.5 module layout and M2.6 dependency source
+
+### Module layout (IMP-04)
+
+- `cli.py` owns argument parsing, source detection, adapter dispatch, and exit codes.
+- `ui.py` owns Rich presentation, progress, summary tables, info panels, and logging setup.
+- `novelight/` owns Novelight fetching (`fetcher.py`), the parser compatibility re-export (`parser.py`), and download orchestration (`scraper.py`). No module under `novelight/` imports Rich.
+- `scraper.py` is a thin compatibility entry point. It re-exports `parse_arguments`, `scrape_novel`, `scrape_novelight`, the Novelight fetchers, and the UI helpers so existing imports and `python scraper.py` keep working.
+- `tests/test_cli_split.py` verifies the thin entry point, canonical module identities, no-Rich boundary, both entry-point help flows, and every documented CLI example.
+
+### Dependency source of truth (IMP-07, IMP-09)
+
+- `pyproject.toml` is the dependency source; `uv.lock` is the reproducible lock. Runtime dependencies are `beautifulsoup4`, `playwright`, `pypandoc`, `requests`, and `rich`. The `dev` extra contains `mypy`, `ruff`, and `scalene`; tests use the standard-library `unittest` runner.
+- `playwright-stealth` was removed after confirming that no code imports it. Fenrir persistence, Cloudflare challenge handling, and Royal Road fallback behavior are unchanged.
+- `requirements.txt` and `requirements-dev.txt` were removed. Install with `pip install -e ".[dev]"` or, with uv, `uv sync --extra dev`.
+- The project version is `1.2.0`. `scripts/release_check.py` validates the `pyproject.toml` version, `uv.lock` version, and tag alignment; README documents the maintainer release checklist.
+- Exact test counts were removed from current-state documentation. Historical `CHANGELOG.md` entries keep their recorded counts.

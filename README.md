@@ -8,7 +8,7 @@
 
 - **Multi-Platform Support**:
   - **Novelight (`novelight.net`)**: High-speed direct extraction via Novelight's pagination and chapter JSON APIs (`/book/ajax/read-chapter/{id}`).
-  - **Fenrir Realm (`fenrirealm.com`)**: Headless browser automation powered by Playwright with stealth evasions to navigate Cloudflare Turnstile anti-bot challenges and extract clean chapter prose.
+  - **Fenrir Realm (`fenrirealm.com`)**: Browser automation powered by Playwright with a persistent profile to navigate Cloudflare Turnstile anti-bot challenges and extract clean chapter prose.
   - **Royal Road (`royalroad.com`)**: Direct HTML extraction for fiction metadata, reading-order TOC, chapter prose, and navigation. If plain requests are blocked by Cloudflare, an opt-out Playwright fallback reuses a persistent Royal Road browser profile.
   - **Smart Dispatch (`--source auto`)**: Automatically detects the target platform directly from the URL.
 
@@ -90,23 +90,38 @@ git clone https://github.com/WDWaleed/web-novel-downloader.git .
 python -m venv .venv
 .\.venv\Scripts\activate
 
-# Install Python dependencies
-pip install -r requirements.txt
+# Install Python dependencies (editable install from pyproject.toml)
+pip install -e .
 
 # Install Playwright browser engine (required for Fenrir Realm and the Royal Road fallback)
 playwright install chromium
 ```
+
+With `uv`, the equivalent is `uv sync` (add `--extra dev` for the quality gate).
 
 ### 3. Quality Gate (Contributors)
 
 Install the dev tools and run the full offline gate with one command:
 
 ```powershell
-pip install -r requirements-dev.txt
+pip install -e ".[dev]"
 python scripts/quality_gate.py
 ```
 
 The gate runs `compileall`, `ruff check .`, `mypy .`, and `unittest`. CI runs the same checks on Windows and Ubuntu with Python 3.13. Playwright browsers are not installed in CI, and the default test suite makes no live site or browser requests.
+
+### 4. Release Checklist (Maintainers)
+
+1. Set `[project].version` in `pyproject.toml` and refresh `uv.lock` with `uv lock`.
+2. Move the completed entries into a dated `CHANGELOG.md` section for that version.
+3. Run the full gate: `python scripts/quality_gate.py`.
+4. Validate version/tag alignment: `python scripts/release_check.py --tag vX.Y.Z`.
+5. Create the tag and confirm it points at HEAD:
+   ```powershell
+   git tag vX.Y.Z
+   python scripts/release_check.py --tag vX.Y.Z --require-at-head
+   ```
+6. Push the release commit and tag: `git push origin main --tags`.
 
 ---
 
@@ -286,6 +301,8 @@ python scraper.py "https://fenrirealm.com/series/absolute-regression" `
 
 ```
 WNDownloader/
+├── pyproject.toml            # Project metadata, dependencies, dev extras, and tooling
+├── uv.lock                   # Reproducible dependency lock file
 ├── config.py                 # Default settings, timeouts, and fallback configurations
 ├── utils.py                  # Shared helpers: source detection, slug extraction, output dir resolution
 ├── fetcher.py                # HTTP requests, session management, retry logic, cover downloader
@@ -295,7 +312,6 @@ WNDownloader/
 ├── ui.py                     # Rich progress, tables, info panels, and logging
 ├── scraper.py                # Thin compatibility CLI entry point
 ├── styles.css                # Clean e-reader CSS typography and volume divider styling
-├── requirements.txt          # Python package requirements
 ├── novelight/                # Novelight scraping package
 │   ├── __init__.py
 │   ├── fetcher.py            # Book/index fetchers and URL normalization

@@ -1,16 +1,47 @@
 [project]
 name = "wndownloader"
-version = "0.1.0"
+version = "1.2.0"
 requires-python = ">=3.13"
 dependencies = [
     "beautifulsoup4>=4.12.0",
     "playwright>=1.44",
-    "playwright-stealth>=1.0.6",
     "pypandoc>=1.13",
     "requests>=2.31.0",
     "rich>=13.0.0",
+]
+
+[project.optional-dependencies]
+# Tests use the standard-library unittest runner; the dev group keeps the
+# quality gate and profiling tools reproducible.
+dev = [
+    "mypy==2.4.1",
+    "ruff==0.17.7",
     "scalene>=2.4.0",
 ]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = [
+    "browser",
+    "cli",
+    "config",
+    "epub_builder",
+    "fetcher",
+    "manifest",
+    "parser",
+    "results",
+    "scraper",
+    "source_config",
+    "ui",
+    "utils",
+    "workflow",
+]
+
+[tool.setuptools.packages.find]
+include = ["fenrirealm*", "novelight*", "royalroad*"]
 
 [tool.ruff]
 target-version = "py313"
@@ -31,5 +62,5 @@ mypy_path = "."
 exclude = ["^docs/", "^\\.venv/"]
 
 [[tool.mypy.overrides]]
-module = ["bs4.*", "playwright.*", "playwright_stealth.*", "pypandoc.*", "scalene.*"]
+module = ["bs4.*", "playwright.*", "pypandoc.*", "scalene.*"]
 ignore_missing_imports = true
