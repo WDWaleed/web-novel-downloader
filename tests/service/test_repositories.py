@@ -108,8 +108,10 @@ class NovelRepositoryTests(RepositoryTestBase):
             source_novel_id="b", title="Beta", slug="beta"
         )
         self.create_novel(source_novel_id="c", title="Gamma", slug="gamma")
-        self.novels.update(alpha.id, status="up_to_date")
+        # Update Beta before Alpha so the default updated_at DESC order is
+        # deterministic even if the two writes cross a one-second boundary.
         self.novels.update(beta.id, status="updates_available")
+        self.novels.update(alpha.id, status="up_to_date")
 
         items, total = self.novels.list_library(query="a", limit=10)
         self.assertEqual(total, 3)  # Alpha, Beta and Gamma all contain "a"
