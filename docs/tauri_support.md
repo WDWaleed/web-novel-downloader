@@ -1,10 +1,12 @@
 # WNDownloader desktop — development and support
 
-Status: **M6 shell foundation**, on top of the `v2.0.0-alpha.2` library/API
-service. M6 adds the Tauri shell, supervised Python sidecar, React app shell,
-generated API client, and Windows integration. M6 does not tag
-`v2.0.0-beta.1`; that tag remains scheduled for M8.6, after the library, job,
-and settings screens are complete.
+Status: **M7 library management UI**, on top of the `v2.0.0-alpha.2`
+library/API service. M6 adds the Tauri shell, supervised Python sidecar, React
+app shell, generated API client, and Windows integration. M7 adds the library
+screen, add-novel preview flow, novel detail and virtualized chapter list, and
+metadata/cover/update settings. M7 does not tag `v2.0.0-beta.1`; that tag
+remains scheduled for M8.6, after the library, job, and settings screens are
+complete.
 
 The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
 chapter files, covers, or EPUBs. It reads and mutates library state through the
@@ -86,6 +88,151 @@ $env:WNDOWNLOADER_API_TOKEN = "development-token"
 
 Manual starts do not get the desktop supervisor's restart, shutdown, or window
 integration.
+
+## Library, add, and edit guide
+
+The Library screen is the app home. All reads and edits go through the local
+service; the UI never opens library files directly.
+
+### Library screen
+
+- **Search** matches title, author, or slug after a 200 ms debounce. Press `/`
+  outside an input to focus the search field. To move between novels with the
+  keyboard, press Tab until a novel card has focus, then use ArrowRight or
+  ArrowDown for the next loaded card, ArrowLeft or ArrowUp for the previous
+  card, Home for the first loaded card, and End for the last loaded card.
+  Press Enter to open the focused novel.
+- **Filters and sort** cover all sources (Novelight, Fenrir Realm, Royal Road),
+  status (Up to date, Updates available, Check failed, Not checked), and sort
+  order (Recently updated, Recently added, Title A-Z, Last checked). A
+  no-match state offers **Clear filters**.
+- **Views** switch between grid and list; the choice is stored under
+  `wndownloader.library.view`. Lists load 60 novels at a time with **Load more**.
+- Cards show the cover (streamed from the local service when `cover_path` is
+  stored, otherwise initials), title, author, source/status badges, completed
+  and total chapters, failed-chapter counts, and last-checked time. The summary
+  counts updates available and failed checks. Loading, empty-library, no-match,
+  and error-with-Retry states are included.
+
+### Add a novel
+
+1. Choose **Add novel**, paste a full `http(s)` Novelight, Fenrir Realm, or Royal
+   Road URL, and keep **Auto-detect** or pick the source explicitly.
+2. Choose **Preview**. The service fetches metadata and the chapter index
+   without saving a library record; the dialog shows cover, title, author,
+   chapter count (Fenrir Realm's rendered-grid count when available, otherwise
+   Unknown), language, description, and source capability notes. Preview tokens
+   are single-use and expire after 10 minutes.
+3. Review or adjust **Title** and **Slug** (lowercase letters, numbers, and
+   single hyphens; the slug is stored in the database and does not change the
+   desktop output folder or default EPUB filename). Toggle **Check for new
+   chapters automatically** if desired; it is on by default and schedules
+   roughly daily checks while the app is open.
+4. Choose **Add to library**. Adding stores the row and indexed chapters; it does
+   not download chapter files. Open the novel and use **Download missing** to
+   fetch chapters.
+
+If the novel is already in the library, the preview shows an **Already in your
+library** warning instead of add fields, with **Open existing novel** linking to
+its detail screen. Duplicate adds are also rejected by the service with
+`existing_novel_id` and `existing_title`; duplicate merging is deferred to
+`v2.1+`.
+
+### Novel detail and chapters
+
+The detail screen shows the cover, title, author, source link, status badge,
+description, last/next check times, EPUB filename and age, chapter progress,
+and the action bar:
+
+- **Check now** checks the source index (disabled for Fenrir Realm, whose
+  rendered chapter grid provides no stable IDs or diff support).
+- **Download missing** downloads chapters that are not complete (disabled when
+  nothing is missing).
+- **Update** checks and downloads new chapters (requires an index with diff
+  support and at least one indexed chapter).
+- **Rebuild** rebuilds the EPUB from completed chapters (requires at least one
+  completed chapter).
+- **Open EPUB** opens the existing EPUB with the default handler; **Reveal
+  files** opens the novel's folder in Explorer.
+- **Edit metadata** opens the metadata, cover, stylesheet, and settings dialog.
+
+Queued actions show a confirmation with a **View activity** link. The chapter
+list loads the full index in 500-row pages and virtualizes 44 px rows; it shows
+ordinal, volume/chapter, title, state, size, downloaded time, and error, with
+title search and state filtering.
+
+### Edit metadata, cover, and update settings
+
+Open **Edit metadata** from a novel detail screen.
+
+- **Metadata:** Title (required), Author, Description, Language (BCP 47 tag such
+  as `en` or `pt-BR`; blank becomes `en`), and EPUB filename (optional; defaults
+  to the title-derived name). Saved metadata updates the library and detail
+  screen immediately and is passed into the next EPUB download or rebuild.
+- **Updates:** Auto-update, Auto-apply updates, and Check interval (Hourly, Every
+  6 hours, Every 12 hours, Daily, Weekly; a stored non-preset value is shown as
+  Every N minutes).
+- **Cover:** Preview and badge show **Local override**, **Source cover**, or
+  **No cover yet**. **Refresh from source** downloads the current source cover
+  (enabled only when the novel has a cover URL), **Upload image** accepts JPEG,
+  PNG, or WebP up to 5 MB, and **Remove override** deletes the local image and
+  falls back to the cached source cover or initials. Precedence is local
+  override > source cover > initials fallback.
+- **EPUB appearance:** **Choose CSS file** accepts a `.css` file up to 1 MB and
+  stores it as `novels/<novel-id>/styles/override.css`; **Reset to default**
+  removes it and restores the bundled stylesheet. The badge shows **Custom
+  stylesheet** or **Bundled stylesheet**.
+
+Metadata, cover, and stylesheet edits are stored in the library and apply to
+future EPUB builds; an existing EPUB is not regenerated automatically, so use
+**Rebuild** on the detail screen after editing to refresh the EPUB file.
+
+### Library acceptance checklist (A6)
+
+Run `npm --prefix desktop run tauri dev` and confirm the service reaches
+**Ready** before starting. Check each item and report any issue before the M7
+close-out commit:
+
+- [ ] **Add:** Add a novel from each available source (Novelight, Fenrir Realm,
+  Royal Road) using **Add novel** > URL > **Preview** > **Add to library**.
+  Confirm title, author, cover (or initials), source badge, chapter count
+  (Fenrir Realm's rendered count when available, otherwise Unknown), and
+  capability notes are correct. Re-preview one added URL and confirm the
+  duplicate warning and **Open existing novel** link.
+- [ ] **Search:** Search by title, author, or slug; confirm results narrow after
+  the debounce. Press `/` to focus search. To move between novels, press Tab
+  until a novel card has focus, then use ArrowRight/ArrowDown for the next
+  card, ArrowLeft/ArrowUp for the previous card, Home for the first card, and
+  End for the last card.
+- [ ] **Filter and sort:** Combine source and status filters, switch sort order,
+  toggle grid/list view, and confirm counts/badges/last-checked values. Confirm
+  **Load more** appears when the library exceeds 60 novels.
+- [ ] **Open detail:** Open a novel; confirm header metadata, cover, chapter
+  counts, check/EPUB details, and chapter table render. Search and state-filter
+  chapters, and confirm action buttons enable/disable as described above.
+- [ ] **Edit metadata:** Change title, author, description, language, EPUB
+  filename, auto-update/auto-apply, and interval; save and confirm the library
+  and detail update.
+- [ ] **Cover:** Upload a valid JPEG/PNG/WebP (confirm **Local override** badge
+  and preview), try an invalid/oversized file (clear error), refresh from
+  source if a source cover URL exists, then remove the override and confirm
+  fallback.
+- [ ] **Stylesheet:** Choose a `.css` file, confirm **Custom stylesheet**, then
+  reset and confirm **Bundled stylesheet**.
+- [ ] **Persistence:** Close the app (confirm no `python.exe` remains), relaunch,
+  and confirm novels, edited metadata, cover override, stylesheet override, and
+  grid/list preference persist.
+
+Known M7 limits to expect: Fenrir Realm shows a rendered-grid chapter count when
+the visible chapter grid loads, and stays Unknown for loading/unavailable or
+legacy pages; Check now and Update remain disabled because rendered chapter
+numbers have no stable IDs or diff support, and downloads use the parsed grid
+or sequential probing fallback. Pagination and lazy loading were not observed in
+the captured Fenrir grids, so the parser reads only the currently visible grid;
+a paginated or lazy-loading series may be incomplete and is tracked as FF-08
+for future support. Adding does not download chapters; duplicate merging and
+configurable library location are deferred to `v2.1+`; metadata/cover/CSS
+changes require Rebuild to update an existing EPUB.
 
 ## Sidecar lifecycle and handshake
 
@@ -270,11 +417,11 @@ constant time and redacted from logs. Allowed browser origins are
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Unauthenticated liveness and version |
-| GET | `/api/library` | List novels with chapter counts and filters |
-| POST | `/api/novels/preview` | Fetch metadata/index and return a preview token |
-| POST | `/api/novels` | Add from a `preview_token` or source `url` |
+| GET | `/api/library` | List novels with chapter counts, source/status filters, and counts |
+| POST | `/api/novels/preview` | Fetch metadata/index, return a preview token and duplicate details |
+| POST | `/api/novels` | Add from a `preview_token` or source `url`, with optional title/slug |
 | GET | `/api/novels/{id}` | Novel detail |
-| PATCH | `/api/novels/{id}` | Edit title, author, cover URL, update settings |
+| PATCH | `/api/novels/{id}` | Edit metadata, EPUB filename, cover URL, update settings |
 | DELETE | `/api/novels/{id}` | Delete the DB row and novel directory |
 | GET | `/api/novels/{id}/chapters` | Paginated chapter rows and counts |
 | POST | `/api/novels/{id}/check` | Enqueue an update check |
@@ -283,7 +430,12 @@ constant time and redacted from logs. Allowed browser origins are
 | POST | `/api/novels/{id}/rebuild` | Enqueue an offline EPUB rebuild |
 | POST | `/api/novels/{id}/metadata` | Enqueue a metadata/cover refresh |
 | GET | `/api/novels/{id}/epub` | Stream the stored EPUB |
-| GET | `/api/novels/{id}/cover` | Stream the stored cover |
+| GET | `/api/novels/{id}/cover` | Stream the active stored cover |
+| PUT | `/api/novels/{id}/cover/local` | Upload local cover override (raw JPEG/PNG/WebP, max 5 MB) |
+| DELETE | `/api/novels/{id}/cover/local` | Remove local cover override and fall back to source |
+| POST | `/api/novels/{id}/cover/refresh` | Fetch the current cover from the source URL |
+| PUT | `/api/novels/{id}/css` | Store a per-novel EPUB stylesheet override |
+| DELETE | `/api/novels/{id}/css` | Reset the stylesheet to the bundled default |
 | GET | `/api/jobs` | List jobs, newest first, with status/novel filters |
 | GET | `/api/jobs/{id}` | Job detail plus persisted per-job events |
 | POST | `/api/jobs/{id}/cancel` | Cancel a queued job or request cooperative cancel |
@@ -297,7 +449,11 @@ constant time and redacted from logs. Allowed browser origins are
 
 Preview tokens are process-local, single-use, valid for 10 minutes, and capped
 at 100 outstanding tokens. Job-enqueue routes return `202`; one novel may have
-only one queued or running job.
+only one queued or running job. Adding a novel that already exists for the same
+source returns a conflict envelope with `existing_novel_id` and
+`existing_title` rather than merging. Cover uploads reject non-JPEG/PNG/WebP
+bytes and payloads over 5 MB; stylesheet overrides reject blank content and
+content over 1,048,576 characters.
 
 ### Configuration
 
@@ -324,8 +480,10 @@ only one queued or running job.
   novels\<novel-id>\
     manifest.json            # CLI-compatible chapter identity/cache
     chapters\...             # saved chapter HTML
-    cover.jpg                # optional local cover
-    <title>.epub             # latest compiled EPUB
+    cover-local.<ext>        # optional user cover override (jpg/png/webp)
+    cover-source.<ext>       # optional cached source cover
+    styles\override.css      # optional per-novel EPUB stylesheet
+    <filename>.epub          # latest compiled EPUB (title or epub_filename)
 ```
 
 Database paths are relative to the library root. The service rejects absolute
@@ -349,15 +507,18 @@ are `job_queued`, `job_started`, `job_finished`, `job_event`, and
 queries from these events.
 
 Scheduled checks fetch metadata and the remote index only; they never fetch a
-chapter page and never depend on a local manifest. Fenrir Realm has no remote
-index, so it rejects manual checks with `unsupported_capability` and is skipped
-by the scheduler while its next due time advances.
+chapter page and never depend on a local manifest. Fenrir Realm's rendered-grid
+index has no stable IDs or diff support, so it rejects manual checks with
+`unsupported_capability` and is skipped by the scheduler while its next due
+time advances. A `metadata` job refreshes stored metadata from the source and
+caches the source cover without displacing a local override; cover and CSS
+changes are passed into the next EPUB build or rebuild.
 
 ### Capability matrix
 
 | Capability | Novelight | Fenrir Realm | Royal Road |
 | --- | --- | --- | --- |
-| Remote chapter index | Yes | No | Yes |
+| Remote chapter index | Yes | Yes (visible rendered grid only) | Yes |
 | Stable chapter IDs | Yes | No (sequential numbers) | Yes |
 | Update check / delta download | Yes | No | Yes |
 | Build-only rebuild | Yes | Yes | Yes |
@@ -365,6 +526,14 @@ by the scheduler while its next due time advances.
 | Volume filters | Yes | No | No |
 | Locked-chapter filters | Yes | No | No |
 | Fetch path | HTTP JSON API | Playwright + challenge wait | HTTP + optional Playwright fallback |
+
+Fenrir Realm's index/count comes from the currently visible `div.grid-chapter`
+entries only. All four captured series rendered their full free chapter list in
+one visible grid with no pagination or "load more" control; anchors outside the
+grid are ignored. Pagination and lazy loading remain unsupported and are
+tracked as FF-08 in `docs/findings/future-features.md`; keep Check now and
+Update disabled until page completeness and stable chapter identity are
+verified.
 
 ## Development checks
 
@@ -399,10 +568,18 @@ the version check, and the quality gate. Manual checks confirmed window state
 restoration, one service across a second launch, and no surviving `python.exe`
 after closing the window.
 
+Post-A6 gate evidence (2026-12-18): 595 Python tests (3 skipped, OK), 67
+desktop tests across 12 files, 17 Rust tests with 1 ignored, the production
+frontend build, the version check, the quality gate, and API type regeneration
+with no diff. A6 follow-up commit `5c56e5f` resolves ISS-14–ISS-16 and IMP-10
+with test stabilization in `3aa4f83`; the four rendered Fenrir captures are all
+Ongoing, the loaded-empty fixture is synthesized, and unobserved
+pagination/lazy-loading is tracked as FF-08.
+
 ## Release status
 
 - `v2.0.0-alpha.2` remains the latest tag and describes the service/API layer.
-- M6 is committed without a tag. `v2.0.0-beta.1` is reserved for M8.6, after
-  the feature-complete desktop UI.
+- M6 and M7 are committed without a tag. `v2.0.0-beta.1` is reserved for M8.6,
+  after the feature-complete desktop UI.
 - Packaging, the bundled service executable, installer validation, and updater
   signing remain M9–M10 work. Until then, `tauri dev` is the supported path.
