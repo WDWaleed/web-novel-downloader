@@ -5,13 +5,49 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use log::{Level, LevelFilter, Log, Metadata, Record};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 const DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_BACKUPS: usize = 3;
+
+/// Route `log` crate records from Tauri and its plugins into `desktop.log`.
+///
+/// The service writes `service.log`; this bridge keeps shell, window, and
+/// updater messages in the same rotating directory without a second writer on
+/// the service file.
+struct DesktopLogger {
+    sink: Arc<ServiceLog>,
+}
+
+impl Log for DesktopLogger {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= Level::Info
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        self.sink.write_line(
+            record.level().as_str(),
+            &format!("{}: {}", record.target(), record.args()),
+        );
+    }
+
+    fn flush(&self) {}
+}
+
+/// Install the process-wide logger once. Later calls are ignored.
+pub fn init(sink: Arc<ServiceLog>) {
+    let logger = DesktopLogger { sink };
+    if log::set_boxed_logger(Box::new(logger)).is_ok() {
+        log::set_max_level(LevelFilter::Info);
+    }
+}
 
 struct LogState {
     file: File,
@@ -135,5 +171,41 @@ mod tests {
         let current = fs::read_to_string(temp.path().join("desktop.log")).expect("current log");
         assert_eq!(current.lines().count(), 1);
         assert!(current.contains("first second  third"));
+    }
+
+    #[test]
+    fn log_crate_records_reach_the_desktop_log() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let sink = Arc::new(ServiceLog::with_limit(temp.path(), 4096, 1).expect("log"));
+        let logger = DesktopLogger {
+            sink: Arc::clone(&sink),
+        };
+
+        let metadata = Metadata::builder()
+            .level(Level::Info)
+            .target("wndownloader")
+            .build();
+        logger.log(
+            &Record::builder()
+                .metadata(metadata)
+                .args(format_args!("shell ready"))
+                .build(),
+        );
+
+        let debug = Metadata::builder()
+            .level(Level::Debug)
+            .target("wndownloader")
+            .build();
+        logger.log(
+            &Record::builder()
+                .metadata(debug)
+                .args(format_args!("noisy detail"))
+                .build(),
+        );
+
+        let current = fs::read_to_string(temp.path().join("desktop.log")).expect("current log");
+        assert!(current.contains("INFO"));
+        assert!(current.contains("wndownloader: shell ready"));
+        assert!(!current.contains("noisy detail"));
     }
 }

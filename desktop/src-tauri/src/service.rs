@@ -137,6 +137,21 @@ pub struct ServiceStatusInfo {
     pub log_path: String,
 }
 
+/// Snapshot used by the crash screen's "Copy diagnostics" action.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceDiagnostics {
+    pub app_version: String,
+    pub service_version: Option<String>,
+    pub service_status: ServiceStatus,
+    pub service_error: Option<ServiceError>,
+    pub data_dir: String,
+    pub log_dir: String,
+    pub desktop_log_path: String,
+    pub operating_system: String,
+    pub restarts: u32,
+}
+
 struct ServiceState {
     child: Option<Child>,
     endpoint: Option<ServiceEndpoint>,
@@ -169,10 +184,7 @@ pub struct ServiceManager {
 }
 
 impl ServiceManager {
-    pub fn new(app: AppHandle, paths: AppPaths) -> Result<Self, String> {
-        let log = ServiceLog::new(&paths.log_dir)
-            .map_err(|error| format!("could not create the desktop log: {error}"))?;
-        let log = Arc::new(log);
+    pub fn new(app: AppHandle, paths: AppPaths, log: Arc<ServiceLog>) -> Result<Self, String> {
         log.write_line(
             "app",
             &format!(
@@ -327,6 +339,24 @@ impl ServiceManager {
             error: state.error.clone(),
             restart_count: state.restarts,
             log_path: self.log.path().display().to_string(),
+        }
+    }
+
+    pub fn diagnostics(&self) -> ServiceDiagnostics {
+        let snapshot = self.snapshot();
+        ServiceDiagnostics {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            service_version: snapshot
+                .endpoint
+                .as_ref()
+                .map(|endpoint| endpoint.version.clone()),
+            service_status: snapshot.status,
+            service_error: snapshot.error,
+            data_dir: self.paths.data_dir.display().to_string(),
+            log_dir: self.paths.log_dir.display().to_string(),
+            desktop_log_path: snapshot.log_path,
+            operating_system: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+            restarts: snapshot.restart_count,
         }
     }
 
@@ -754,6 +784,11 @@ pub fn restart_service(
     manager: State<'_, Arc<ServiceManager>>,
 ) -> Result<ServiceStatusInfo, ServiceError> {
     manager.restart()
+}
+
+#[tauri::command]
+pub fn app_diagnostics(manager: State<'_, Arc<ServiceManager>>) -> ServiceDiagnostics {
+    manager.diagnostics()
 }
 
 #[cfg(test)]

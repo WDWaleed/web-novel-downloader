@@ -9,6 +9,8 @@ import { renderWithProviders } from "./render-app";
 
 const mocks = vi.hoisted(() => ({
   restartService: vi.fn(),
+  revealPath: vi.fn(),
+  copyDiagnostics: vi.fn(),
 }));
 
 vi.mock("../lib/service", async (importOriginal) => {
@@ -16,9 +18,16 @@ vi.mock("../lib/service", async (importOriginal) => {
   return { ...actual, restartService: mocks.restartService };
 });
 
+vi.mock("../lib/diagnostics", () => ({
+  revealPath: mocks.revealPath,
+  copyDiagnostics: mocks.copyDiagnostics,
+}));
+
 describe("service gate", () => {
   beforeEach(() => {
     mocks.restartService.mockResolvedValue(READY_STATUS);
+    mocks.revealPath.mockResolvedValue(undefined);
+    mocks.copyDiagnostics.mockResolvedValue("diagnostics");
   });
 
   it("shows children when the service is ready", () => {
@@ -76,5 +85,27 @@ describe("service gate", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(mocks.restartService).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens logs and copies diagnostics from the crash screen", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ServiceStatusProvider value={failedService()}>
+        <ServiceGate>
+          <p>Protected content</p>
+        </ServiceGate>
+      </ServiceStatusProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open logs" }));
+    expect(mocks.revealPath).toHaveBeenCalledWith(READY_STATUS.logPath);
+
+    await user.click(
+      screen.getByRole("button", { name: "Copy diagnostics" }),
+    );
+    expect(mocks.copyDiagnostics).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText("Diagnostics copied to the clipboard."),
+    ).toBeInTheDocument();
   });
 });

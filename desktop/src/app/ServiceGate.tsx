@@ -1,6 +1,7 @@
 import { RefreshCw, ServerCrash } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { DiagnosticsActions } from "../components/DiagnosticsActions";
 import { restartService, type ServiceStatusInfo } from "../lib/service";
 import { Skeleton } from "../components/Skeleton";
 import { useServiceStatusContext } from "./service-context";
@@ -104,6 +105,7 @@ function ServiceUnavailable({ status }: { status: ServiceStatusInfo }) {
             {actionError}
           </p>
         ) : null}
+        <DiagnosticsActions logPath={status.logPath} />
         <p className="service-footnote">
           Log file: <code>{status.logPath}</code>
         </p>

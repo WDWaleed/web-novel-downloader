@@ -748,6 +748,13 @@ body {
   line-height: 1.5;
 }
 
+.form-note {
+  margin: 0.75rem 0 0;
+  color: var(--success);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
 .error-details {
   max-height: 8rem;
   margin: 0 0 1rem;

@@ -2,6 +2,7 @@ import { Moon, RefreshCw, Sun } from "lucide-react";
 import { useState } from "react";
 
 import { useServiceStatusContext } from "../app/service-context";
+import { DiagnosticsActions } from "../components/DiagnosticsActions";
 import { restartService } from "../lib/service";
 import { useTheme } from "../lib/theme";
 
@@ -113,6 +114,9 @@ export function SettingsPage() {
             <p className="form-error" role="alert">
               {restartError}
             </p>
+          ) : null}
+          {!bridgeError && status?.logPath ? (
+            <DiagnosticsActions logPath={status.logPath} />
           ) : null}
         </section>
       </div>
