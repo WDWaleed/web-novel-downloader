@@ -52,6 +52,7 @@ include = ["fenrirealm*", "novelight*", "royalroad*", "service*"]
 
 [tool.setuptools.package-data]
 "service.wndownloader_service" = ["resources/**/*"]
+"service.resources" = ["migrations/*.sql"]
 
 [tool.ruff]
 target-version = "py313"
