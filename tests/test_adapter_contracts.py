@@ -19,7 +19,7 @@ from unittest.mock import patch
 import config
 import fenrirealm.scraper as fenrir_scraper
 import royalroad.scraper as royalroad_scraper
-import scraper as novelight_scraper
+import ui as novelight_ui
 from epub_builder import save_chapter_file
 from manifest import ManifestStore
 from parser import Chapter, ChapterMeta
@@ -167,11 +167,11 @@ class AdapterContractCase(unittest.TestCase):
 class TestBuildOnlyContract(AdapterContractCase):
     PATCH_TARGETS = {
         "novelight": {
-            "details": "scraper.fetch_novel_details",
-            "index": "scraper.fetch_chapter_index",
-            "chapter": "scraper.fetch_json",
-            "cover": "scraper.download_cover_image",
-            "build": "scraper.build_epub",
+            "details": "novelight.scraper.fetch_novel_details",
+            "index": "novelight.scraper.fetch_chapter_index",
+            "chapter": "novelight.scraper.fetch_json",
+            "cover": "novelight.scraper.download_cover_image",
+            "build": "novelight.scraper.build_epub",
         },
         "fenrirealm": {
             "chapter": "fenrirealm.scraper.fetch_chapter_html",
@@ -253,17 +253,17 @@ class TestListOnlyContract(AdapterContractCase):
             mocks = {
                 "index": stack.enter_context(
                     patch(
-                        "scraper.fetch_chapter_index",
+                        "novelight.scraper.fetch_chapter_index",
                         return_value=[make_meta("1001", 1), make_meta("1002", 2)],
                     )
                 ),
                 "chapter": stack.enter_context(
-                    patch("scraper.fetch_json")
+                    patch("novelight.scraper.fetch_json")
                 ),
                 "cover": stack.enter_context(
-                    patch("scraper.download_cover_image")
+                    patch("novelight.scraper.download_cover_image")
                 ),
-                "build": stack.enter_context(patch("scraper.build_epub")),
+                "build": stack.enter_context(patch("novelight.scraper.build_epub")),
             }
             scrape_novel(args)
         return mocks
@@ -362,25 +362,25 @@ class TestErrorContinuationContract(AdapterContractCase):
         with ExitStack() as stack:
             stack.enter_context(
                 patch(
-                    "scraper.fetch_chapter_index",
+                    "novelight.scraper.fetch_chapter_index",
                     return_value=[make_meta("1001", 1), make_meta("1002", 2)],
                 )
             )
             stack.enter_context(
                 patch(
-                    "scraper.fetch_json",
+                    "novelight.scraper.fetch_json",
                     side_effect=[
                         RuntimeError("malformed chapter"),
                         {"content": "<p>Second chapter prose.</p>"},
                     ],
                 )
             )
-            stack.enter_context(patch("scraper.download_cover_image"))
-            stack.enter_context(patch("scraper.build_epub"))
+            stack.enter_context(patch("novelight.scraper.download_cover_image"))
+            stack.enter_context(patch("novelight.scraper.build_epub"))
             table = stack.enter_context(
                 patch(
-                    "scraper._build_chapter_table",
-                    wraps=novelight_scraper._build_chapter_table,
+                    "ui._build_chapter_table",
+                    wraps=novelight_ui._build_chapter_table,
                 )
             )
             scrape_novel(args)
@@ -541,15 +541,15 @@ class TestEmptySelectionContract(AdapterContractCase):
         with ExitStack() as stack:
             stack.enter_context(
                 patch(
-                    "scraper.fetch_chapter_index",
+                    "novelight.scraper.fetch_chapter_index",
                     return_value=[make_meta("1001", 1), make_meta("1002", 2)],
                 )
             )
-            chapter = stack.enter_context(patch("scraper.fetch_json"))
+            chapter = stack.enter_context(patch("novelight.scraper.fetch_json"))
             cover = stack.enter_context(
-                patch("scraper.download_cover_image")
+                patch("novelight.scraper.download_cover_image")
             )
-            build = stack.enter_context(patch("scraper.build_epub"))
+            build = stack.enter_context(patch("novelight.scraper.build_epub"))
             scrape_novel(args)
         return chapter, cover, build
 
@@ -686,7 +686,7 @@ class TestCacheIdentityContract(AdapterContractCase):
                     with ExitStack() as stack:
                         stack.enter_context(
                             patch(
-                                "scraper.fetch_chapter_index",
+                                "novelight.scraper.fetch_chapter_index",
                                 return_value=[
                                     make_meta(
                                         chapter_id, ordinal
@@ -699,14 +699,14 @@ class TestCacheIdentityContract(AdapterContractCase):
                         )
                         chapter = stack.enter_context(
                             patch(
-                                "scraper.fetch_json",
+                                "novelight.scraper.fetch_json",
                                 side_effect=AssertionError("cache miss"),
                             )
                         )
                         stack.enter_context(
-                            patch("scraper.download_cover_image")
+                            patch("novelight.scraper.download_cover_image")
                         )
-                        stack.enter_context(patch("scraper.build_epub"))
+                        stack.enter_context(patch("novelight.scraper.build_epub"))
                         scrape_novel(args)
                 elif source == "fenrirealm":
                     args = parse_arguments(

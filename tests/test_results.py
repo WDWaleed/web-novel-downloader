@@ -5,7 +5,7 @@ import unittest
 
 import fenrirealm.scraper as fenrir_scraper
 import royalroad.scraper as royalroad_scraper
-import scraper as novelight_scraper
+import ui as novelight_ui
 from results import ChapterResult, DownloadStatus, RunReport, render_status
 
 
@@ -117,7 +117,7 @@ class TestSummaryTables(unittest.TestCase):
         chapter = make_result()
         cases = (
             (
-                novelight_scraper._build_chapter_table([chapter]),
+                novelight_ui._build_chapter_table([chapter]),
                 ["#", "Vol", "Ch", "Title", "Status"],
             ),
             (

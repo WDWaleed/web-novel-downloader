@@ -68,9 +68,9 @@ class TestNovelightStableIdentity(unittest.TestCase):
             data = json.load(handle)
         return {record["chapter_id"]: record for record in data["chapters"]}
 
-    @patch("scraper.build_epub")
-    @patch("scraper.fetch_json")
-    @patch("scraper.fetch_chapter_index")
+    @patch("novelight.scraper.build_epub")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.fetch_chapter_index")
     def test_include_locked_does_not_shift_cached_chapters(
         self, mock_index, mock_fetch_json, mock_build
     ):
@@ -121,9 +121,9 @@ class TestNovelightStableIdentity(unittest.TestCase):
         self.assertEqual(records["102"]["ordinal"], 2)
         self.assertEqual(records["103"]["ordinal"], 3)
 
-    @patch("scraper.build_epub")
-    @patch("scraper.fetch_json")
-    @patch("scraper.fetch_chapter_index")
+    @patch("novelight.scraper.build_epub")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.fetch_chapter_index")
     def test_volume_filter_keeps_full_index_ordinals(
         self, mock_index, mock_fetch_json, mock_build
     ):

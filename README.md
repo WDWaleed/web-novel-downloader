@@ -291,9 +291,16 @@ WNDownloader/
 ├── fetcher.py                # HTTP requests, session management, retry logic, cover downloader
 ├── parser.py                 # Novelight HTML/JSON parser, metadata dataclasses, watermark removal
 ├── epub_builder.py           # Pandoc EPUB3 compiler, defaults generator, adaptive volume handler
-├── scraper.py                # CLI entry point, argument parsing, dispatch, Rich progress & tables
+├── cli.py                    # Argument parsing, source dispatch, and exit codes
+├── ui.py                     # Rich progress, tables, info panels, and logging
+├── scraper.py                # Thin compatibility CLI entry point
 ├── styles.css                # Clean e-reader CSS typography and volume divider styling
 ├── requirements.txt          # Python package requirements
+├── novelight/                # Novelight scraping package
+│   ├── __init__.py
+│   ├── fetcher.py            # Book/index fetchers and URL normalization
+│   ├── parser.py             # Compatibility re-export of the Novelight parser
+│   └── scraper.py            # Novelight download/EPUB orchestrator
 ├── fenrirealm/               # Fenrir Realm scraping package
 │   ├── __init__.py
 │   ├── fetcher.py            # Playwright headless browser automation & anti-bot bypass

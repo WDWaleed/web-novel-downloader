@@ -23,8 +23,9 @@ from rich.table import Table
 
 import config
 from fetcher import fetch_json, sleep_with_jitter
+from novelight.fetcher import fetch_chapter_index
+from novelight.scraper import filter_chapters
 from parser import clean_chapter_content
-from scraper import fetch_chapter_index, filter_chapters
 
 # Ensure UTF-8 output on Windows
 if sys.platform == "win32":

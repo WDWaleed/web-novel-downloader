@@ -8,13 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from novelight.scraper import filter_chapters, is_chapter_downloaded
 from parser import ChapterMeta
-from scraper import (
-    filter_chapters,
-    is_chapter_downloaded,
-    parse_arguments,
-    scrape_novel,
-)
+from scraper import parse_arguments, scrape_novel
 from utils import detect_source, extract_novel_slug, resolve_output_dir, slugify
 
 
@@ -120,9 +116,9 @@ class TestScraper(unittest.TestCase):
         self.assertEqual(args.delay, 0.0)
         self.assertIsNone(args.jitter)
 
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_json")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_mocked_run(self, mock_build_epub, mock_fetch_json, mock_fetch_index):
         ch1 = ChapterMeta("150473", 1, "1", "First Chapter", "1 vol. 1 chapter - First Chapter", "", is_locked=False)
         ch2 = ChapterMeta("150474", 2, "2", "Second Chapter", "2 vol. 2 chapter - Second Chapter", "", is_locked=False)
@@ -150,9 +146,9 @@ class TestScraper(unittest.TestCase):
         mock_build_epub.assert_called_once()
         self.assertTrue(mock_build_epub.call_args[1].get("use_volumes"))
 
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_json")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_flat_chapters_run(self, mock_build_epub, mock_fetch_json, mock_fetch_index):
         # Novel with single volume or no multi-volume structure should save flat chapters without vol_XX directories
         ch1 = ChapterMeta("150473", 1, "1", "First Chapter", "1 vol. 1 chapter - First Chapter", "", is_locked=False)
@@ -182,8 +178,8 @@ class TestScraper(unittest.TestCase):
         mock_build_epub.assert_called_once()
         self.assertFalse(mock_build_epub.call_args[1].get("use_volumes"))
 
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_list_only(self, mock_build_epub, mock_fetch_index):
         ch1 = ChapterMeta("150473", 1, "1", "Ch 1", "1 vol. 1 chapter - Ch 1", "", is_locked=False)
         mock_fetch_index.return_value = [ch1]
@@ -250,10 +246,10 @@ class TestScraper(unittest.TestCase):
         self.assertEqual(args4.url, "https://novelight.net/book/ghost-story")
         self.assertTrue(args4.fetch_info)
 
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_page")
+    @patch("novelight.fetcher.fetch_chapter_index")
+    @patch("novelight.fetcher.fetch_page")
     def test_fetch_novel_details(self, mock_fetch_page, mock_fetch_index):
-        from scraper import fetch_novel_details
+        from novelight.fetcher import fetch_novel_details
         sample_html = """
         <html>
         <head><title>Test Book - Read Online Free · Novelight</title></head>
@@ -283,11 +279,11 @@ class TestScraper(unittest.TestCase):
         self.assertIn("Ch. 1 - Ch. 2", info.free_chapter_range)
         self.assertIn("Ch. 3 - Ch. 3", info.locked_chapter_range)
 
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_page")
+    @patch("novelight.fetcher.fetch_chapter_index")
+    @patch("novelight.fetcher.fetch_page")
     def test_fetch_novel_details_flat_novel(self, mock_fetch_page, mock_fetch_index):
         """Issue 6: Flat novels with only 1 volume report volumes_count = 0 and flat chapter titles."""
-        from scraper import fetch_novel_details
+        from novelight.fetcher import fetch_novel_details
         sample_html = """
         <html>
         <body>
@@ -314,7 +310,7 @@ class TestScraper(unittest.TestCase):
         self.assertEqual(info.first_chapter_title, "Ch. 1 - Flat One")
         self.assertEqual(info.latest_chapter_title, "Ch. 2 - Flat Two")
 
-    @patch("scraper.display_novel_info_flow")
+    @patch("cli.display_novel_info_flow")
     def test_scrape_novel_info_flow_called(self, mock_display_flow):
         args = parse_arguments(["--info", "https://novelight.net/book/my-slug"])
         scrape_novel(args)
@@ -400,9 +396,9 @@ class TestScraper(unittest.TestCase):
             custom,
         )
 
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_json")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_default_output_dir_nested(self, mock_build_epub, mock_fetch_json, mock_fetch_index):
         import config
         ch1 = ChapterMeta("150473", 1, "1", "First Chapter", "1 vol. 1 chapter - First Chapter", "", is_locked=False)
@@ -628,7 +624,7 @@ class TestScraper(unittest.TestCase):
     def test_display_novel_info_flow_dispatches_to_fenrirealm(self, mock_fetch_info):
         """display_novel_info_flow() calls fetch_fenrirealm_info for fenrirealm.com URLs."""
         from parser import NovelInfo
-        from scraper import display_novel_info_flow
+        from ui import display_novel_info_flow
         mock_info = NovelInfo(
             url="https://fenrirealm.com/series/absolute-regression",
             book_id="absolute-regression",
@@ -638,7 +634,7 @@ class TestScraper(unittest.TestCase):
         mock_fetch_info.return_value = mock_info
 
         # Should not raise; just verify the right function was called
-        with patch("scraper.display_novel_info"):
+        with patch("ui.display_novel_info"):
             display_novel_info_flow("https://fenrirealm.com/series/absolute-regression")
         mock_fetch_info.assert_called_once_with("https://fenrirealm.com/series/absolute-regression")
 
@@ -646,7 +642,7 @@ class TestScraper(unittest.TestCase):
     def test_display_novel_info_flow_dispatches_to_royalroad(
         self, mock_display_royalroad
     ):
-        from scraper import display_novel_info_flow
+        from ui import display_novel_info_flow
 
         url = "https://www.royalroad.com/fiction/204902/argent-wings"
         display_novel_info_flow(url, rr_fallback=True, rr_headless=True)
@@ -655,11 +651,11 @@ class TestScraper(unittest.TestCase):
             url, fallback=True, headless=True
         )
 
-    @patch("scraper.fetch_novel_details")
+    @patch("ui.fetch_novel_details")
     def test_display_novel_info_flow_uses_novelight_for_novelight_urls(self, mock_fetch_details):
         """display_novel_info_flow() calls fetch_novel_details for novelight.net URLs."""
         from parser import NovelInfo
-        from scraper import display_novel_info_flow
+        from ui import display_novel_info_flow
         mock_info = NovelInfo(
             url="https://novelight.net/book/ghost-story",
             book_id="123",
@@ -668,12 +664,12 @@ class TestScraper(unittest.TestCase):
         )
         mock_fetch_details.return_value = (mock_info, [])
 
-        with patch("scraper.display_novel_info"):
+        with patch("ui.display_novel_info"):
             display_novel_info_flow("https://novelight.net/book/ghost-story")
         mock_fetch_details.assert_called_once()
 
     @patch("fenrirealm.parser.fetch_fenrirealm_info")
-    @patch("scraper.display_novel_info")
+    @patch("ui.display_novel_info")
     def test_scrape_novel_info_fenrirealm_dispatch(self, mock_display_info, mock_fetch_info):
         from parser import NovelInfo
         mock_info = NovelInfo(
@@ -736,10 +732,10 @@ class TestScraper(unittest.TestCase):
             mock_display_royalroad.call_args.kwargs["fallback"]
         )
 
-    @patch("scraper.fetch_novel_details")
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_json")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.fetch_novel_details")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_dynamic_metadata_from_fetched_info(
         self, mock_build_epub, mock_fetch_json, mock_fetch_index, mock_fetch_details
     ):
@@ -778,10 +774,10 @@ class TestScraper(unittest.TestCase):
         self.assertEqual(call_kwargs["epub_filename"], "solo-leveling.epub")
         self.assertEqual(call_kwargs["book_description"], "A hunter awakens to become the shadow monarch.")
 
-    @patch("scraper.fetch_novel_details")
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_json")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.fetch_novel_details")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_explicit_metadata_overrides_fetched_info(
         self, mock_build_epub, mock_fetch_json, mock_fetch_index, mock_fetch_details
     ):
@@ -851,11 +847,11 @@ class TestScraper(unittest.TestCase):
         self.assertEqual(call_kwargs["book_title"], "Absolute Regression")
         self.assertEqual(call_kwargs["epub_filename"], "absolute-regression.epub")
 
-    @patch("scraper.download_cover_image")
-    @patch("scraper.fetch_novel_details")
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_json")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.download_cover_image")
+    @patch("novelight.scraper.fetch_novel_details")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_auto_downloads_and_embeds_cover(
         self, mock_build_epub, mock_fetch_json, mock_fetch_index, mock_fetch_details, mock_download_cover
     ):
@@ -894,11 +890,11 @@ class TestScraper(unittest.TestCase):
         epub_kwargs = mock_build_epub.call_args.kwargs
         self.assertEqual(epub_kwargs["cover_image"], expected_cover_path)
 
-    @patch("scraper.download_cover_image")
-    @patch("scraper.fetch_novel_details")
-    @patch("scraper.fetch_chapter_index")
-    @patch("scraper.fetch_json")
-    @patch("scraper.build_epub")
+    @patch("novelight.scraper.download_cover_image")
+    @patch("novelight.scraper.fetch_novel_details")
+    @patch("novelight.scraper.fetch_chapter_index")
+    @patch("novelight.scraper.fetch_json")
+    @patch("novelight.scraper.build_epub")
     def test_scrape_novel_explicit_cover_bypasses_auto_download(
         self, mock_build_epub, mock_fetch_json, mock_fetch_index, mock_fetch_details, mock_download_cover
     ):

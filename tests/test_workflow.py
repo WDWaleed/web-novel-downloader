@@ -117,7 +117,7 @@ class TestCapabilityValidation(WorkflowTestCase):
 
     def test_custom_book_id_info_uses_the_requested_book(self):
         args = parse_arguments(["--info", "--book-id", "999"])
-        with patch("scraper.display_novel_info_flow") as mock_display:
+        with patch("cli.display_novel_info_flow") as mock_display:
             scrape_novel(args)
         mock_display.assert_called_once_with(
             "https://novelight.net/book/999",
@@ -134,11 +134,11 @@ class TestBuildOnly(WorkflowTestCase):
         )
 
         with (
-            patch("scraper.fetch_novel_details") as mock_details,
-            patch("scraper.fetch_chapter_index") as mock_index,
-            patch("scraper.fetch_json") as mock_json,
-            patch("scraper.download_cover_image") as mock_cover,
-            patch("scraper.build_epub") as mock_build,
+            patch("novelight.scraper.fetch_novel_details") as mock_details,
+            patch("novelight.scraper.fetch_chapter_index") as mock_index,
+            patch("novelight.scraper.fetch_json") as mock_json,
+            patch("novelight.scraper.download_cover_image") as mock_cover,
+            patch("novelight.scraper.build_epub") as mock_build,
         ):
             scrape_novel(args)
 
@@ -263,9 +263,9 @@ class TestEpubScope(WorkflowTestCase):
     def _run(self, args, mock_index):
         mock_index.return_value = self._index()
         with (
-            patch("scraper.fetch_chapter_index", mock_index),
-            patch("scraper.fetch_json") as mock_json,
-            patch("scraper.build_epub") as mock_build,
+            patch("novelight.scraper.fetch_chapter_index", mock_index),
+            patch("novelight.scraper.fetch_json") as mock_json,
+            patch("novelight.scraper.build_epub") as mock_build,
         ):
             scrape_novel(args)
         mock_json.assert_not_called()
@@ -276,7 +276,7 @@ class TestEpubScope(WorkflowTestCase):
         self.seed_library("novelight", "337", ["101", "102"])
         args = self._novelight_args("--max-chapters", "1")
 
-        with patch("scraper.fetch_chapter_index") as mock_index:
+        with patch("novelight.scraper.fetch_chapter_index") as mock_index:
             files = self._run(args, mock_index)
 
         self.assertEqual([os.path.basename(path) for path in files], ["chapter_0001.html"])
@@ -287,7 +287,7 @@ class TestEpubScope(WorkflowTestCase):
             "--max-chapters", "1", "--epub-scope", "library"
         )
 
-        with patch("scraper.fetch_chapter_index") as mock_index:
+        with patch("novelight.scraper.fetch_chapter_index") as mock_index:
             files = self._run(args, mock_index)
 
         self.assertEqual(
@@ -312,13 +312,13 @@ class TestListOnly(WorkflowTestCase):
         )
 
         with (
-            patch("scraper.fetch_novel_details") as mock_details,
+            patch("novelight.scraper.fetch_novel_details") as mock_details,
             patch(
-                "scraper.fetch_chapter_index", return_value=[chapter]
+                "novelight.scraper.fetch_chapter_index", return_value=[chapter]
             ) as mock_index,
-            patch("scraper.fetch_json") as mock_json,
-            patch("scraper.download_cover_image") as mock_cover,
-            patch("scraper.build_epub") as mock_build,
+            patch("novelight.scraper.fetch_json") as mock_json,
+            patch("novelight.scraper.download_cover_image") as mock_cover,
+            patch("novelight.scraper.build_epub") as mock_build,
         ):
             scrape_novel(args)
 

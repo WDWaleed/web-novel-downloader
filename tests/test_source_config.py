@@ -17,9 +17,9 @@ from rich.console import Console
 import config
 import fenrirealm.config as fenrir_config
 import fenrirealm.scraper as fenrir_scraper
+import novelight.scraper as novelight_scraper
 import royalroad.config as royalroad_config
 import royalroad.scraper as royalroad_scraper
-import scraper as novelight_scraper
 from source_config import (
     SOURCE_CONFIGS,
     SourceConfig,
