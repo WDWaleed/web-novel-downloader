@@ -1,0 +1,365 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { apiBlob, apiFetch } from "./client";
+import type {
+  AddNovelRequest,
+  ChapterPage,
+  DeleteNovelResult,
+  DownloadOptions,
+  EventPage,
+  Health,
+  Job,
+  JobDetail,
+  JobPage,
+  LibraryPage,
+  Novel,
+  NovelPatch,
+  NovelPreview,
+  Paths,
+  PreviewRequest,
+  RebuildOptions,
+  UpdateOptions,
+} from "./types";
+
+export type LibrarySort = "updated" | "created" | "title" | "checked";
+
+export interface LibraryFilters {
+  q?: string;
+  status?: string;
+  sort?: LibrarySort;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ChapterFilters {
+  state?: string[];
+  limit?: number;
+  offset?: number;
+}
+
+export interface JobFilters {
+  status?: string;
+  novelId?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface JobDetailFilters {
+  afterId?: number;
+  limit?: number;
+}
+
+const ROOT = ["wndownloader"] as const;
+
+export const queryKeys = {
+  root: ROOT,
+  libraryRoot: [...ROOT, "library"] as const,
+  library: (filters: LibraryFilters = {}) =>
+    [...queryKeys.libraryRoot, filters] as const,
+  novelRoot: (novelId: string) => [...ROOT, "novel", novelId] as const,
+  novel: (novelId: string) =>
+    [...queryKeys.novelRoot(novelId), "detail"] as const,
+  chaptersRoot: (novelId: string) =>
+    [...ROOT, "chapters", novelId] as const,
+  chapters: (novelId: string, filters: ChapterFilters = {}) =>
+    [...queryKeys.chaptersRoot(novelId), filters] as const,
+  jobsRoot: [...ROOT, "jobs"] as const,
+  jobs: (filters: JobFilters = {}) =>
+    [...queryKeys.jobsRoot, filters] as const,
+  jobRoot: (jobId: string) => [...ROOT, "job", jobId] as const,
+  job: (jobId: string, filters: JobDetailFilters = {}) =>
+    [...queryKeys.jobRoot(jobId), filters] as const,
+  settings: [...ROOT, "settings"] as const,
+  paths: [...ROOT, "paths"] as const,
+  health: [...ROOT, "health"] as const,
+};
+
+type QueryValue =
+  | string
+  | number
+  | boolean
+  | readonly string[]
+  | null
+  | undefined;
+
+function queryString(values: Record<string, QueryValue>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined || value === null || value === "") {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        search.append(key, item);
+      }
+    } else {
+      search.set(key, String(value));
+    }
+  }
+  const serialized = search.toString();
+  return serialized ? `?${serialized}` : "";
+}
+
+function novelPath(novelId: string, suffix = ""): string {
+  return `/api/novels/${encodeURIComponent(novelId)}${suffix}`;
+}
+
+export function getHealth(signal?: AbortSignal): Promise<Health> {
+  return apiFetch<Health>("/api/health", { signal });
+}
+
+export function getLibrary(
+  filters: LibraryFilters = {},
+  signal?: AbortSignal,
+): Promise<LibraryPage> {
+  return apiFetch<LibraryPage>(
+    `/api/library${queryString({
+      q: filters.q,
+      status: filters.status,
+      sort: filters.sort,
+      limit: filters.limit,
+      offset: filters.offset,
+    })}`,
+    { signal },
+  );
+}
+
+export function getNovel(
+  novelId: string,
+  signal?: AbortSignal,
+): Promise<Novel> {
+  return apiFetch<Novel>(novelPath(novelId), { signal });
+}
+
+export function getChapters(
+  novelId: string,
+  filters: ChapterFilters = {},
+  signal?: AbortSignal,
+): Promise<ChapterPage> {
+  return apiFetch<ChapterPage>(
+    novelPath(
+      novelId,
+      `/chapters${queryString({
+        state: filters.state,
+        limit: filters.limit,
+        offset: filters.offset,
+      })}`,
+    ),
+    { signal },
+  );
+}
+
+export function getJobs(
+  filters: JobFilters = {},
+  signal?: AbortSignal,
+): Promise<JobPage> {
+  return apiFetch<JobPage>(
+    `/api/jobs${queryString({
+      status: filters.status,
+      novel_id: filters.novelId,
+      limit: filters.limit,
+      offset: filters.offset,
+    })}`,
+    { signal },
+  );
+}
+
+export function getJob(
+  jobId: string,
+  filters: JobDetailFilters = {},
+  signal?: AbortSignal,
+): Promise<JobDetail> {
+  return apiFetch<JobDetail>(
+    `/api/jobs/${encodeURIComponent(jobId)}${queryString({
+      after_id: filters.afterId,
+      limit: filters.limit,
+    })}`,
+    { signal },
+  );
+}
+
+export function getEvents(
+  afterId = 0,
+  signal?: AbortSignal,
+): Promise<EventPage> {
+  return apiFetch<EventPage>(
+    `/api/events${queryString({ poll: true, after_id: afterId })}`,
+    { signal },
+  );
+}
+
+export function getSettings(
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>("/api/settings", { signal });
+}
+
+export function patchSettings(
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>("/api/settings", {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function getPaths(signal?: AbortSignal): Promise<Paths> {
+  return apiFetch<Paths>("/api/system/paths", { signal });
+}
+
+export function previewNovel(
+  payload: PreviewRequest,
+): Promise<NovelPreview> {
+  return apiFetch<NovelPreview>("/api/novels/preview", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function addNovel(payload: AddNovelRequest): Promise<Novel> {
+  return apiFetch<Novel>("/api/novels", { method: "POST", body: payload });
+}
+
+export function patchNovel(
+  novelId: string,
+  payload: NovelPatch,
+): Promise<Novel> {
+  return apiFetch<Novel>(novelPath(novelId), {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function deleteNovel(
+  novelId: string,
+  deleteFiles = false,
+): Promise<DeleteNovelResult> {
+  return apiFetch<DeleteNovelResult>(
+    novelPath(novelId, queryString({ delete_files: deleteFiles })),
+    { method: "DELETE" },
+  );
+}
+
+export function checkNovel(novelId: string): Promise<Job> {
+  return apiFetch<Job>(novelPath(novelId, "/check"), { method: "POST" });
+}
+
+export function downloadNovel(
+  novelId: string,
+  options: DownloadOptions = {},
+): Promise<Job> {
+  return apiFetch<Job>(novelPath(novelId, "/download"), {
+    method: "POST",
+    body: options,
+  });
+}
+
+export function updateNovel(
+  novelId: string,
+  options: UpdateOptions = {},
+): Promise<Job> {
+  return apiFetch<Job>(novelPath(novelId, "/update"), {
+    method: "POST",
+    body: options,
+  });
+}
+
+export function rebuildNovel(
+  novelId: string,
+  options: RebuildOptions = {},
+): Promise<Job> {
+  return apiFetch<Job>(novelPath(novelId, "/rebuild"), {
+    method: "POST",
+    body: options,
+  });
+}
+
+export function refreshNovelMetadata(novelId: string): Promise<Job> {
+  return apiFetch<Job>(novelPath(novelId, "/metadata"), { method: "POST" });
+}
+
+export function cancelJob(jobId: string): Promise<Job> {
+  return apiFetch<Job>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export function getNovelCover(
+  novelId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return apiBlob(novelPath(novelId, "/cover"), { signal });
+}
+
+export function getNovelEpub(
+  novelId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return apiBlob(novelPath(novelId, "/epub"), { signal });
+}
+
+export function useHealthQuery() {
+  return useQuery({
+    queryKey: queryKeys.health,
+    queryFn: ({ signal }) => getHealth(signal),
+  });
+}
+
+export function useLibraryQuery(filters: LibraryFilters = {}) {
+  return useQuery({
+    queryKey: queryKeys.library(filters),
+    queryFn: ({ signal }) => getLibrary(filters, signal),
+  });
+}
+
+export function useNovelQuery(novelId: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.novel(novelId ?? ""),
+    queryFn: ({ signal }) => getNovel(novelId as string, signal),
+    enabled: Boolean(novelId),
+  });
+}
+
+export function useChaptersQuery(
+  novelId: string | undefined,
+  filters: ChapterFilters = {},
+) {
+  return useQuery({
+    queryKey: queryKeys.chapters(novelId ?? "", filters),
+    queryFn: ({ signal }) =>
+      getChapters(novelId as string, filters, signal),
+    enabled: Boolean(novelId),
+  });
+}
+
+export function useJobsQuery(filters: JobFilters = {}) {
+  return useQuery({
+    queryKey: queryKeys.jobs(filters),
+    queryFn: ({ signal }) => getJobs(filters, signal),
+  });
+}
+
+export function useJobQuery(
+  jobId: string | undefined,
+  filters: JobDetailFilters = {},
+) {
+  return useQuery({
+    queryKey: queryKeys.job(jobId ?? "", filters),
+    queryFn: ({ signal }) => getJob(jobId as string, filters, signal),
+    enabled: Boolean(jobId),
+  });
+}
+
+export function useSettingsQuery() {
+  return useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: ({ signal }) => getSettings(signal),
+  });
+}
+
+export function usePathsQuery() {
+  return useQuery({
+    queryKey: queryKeys.paths,
+    queryFn: ({ signal }) => getPaths(signal),
+  });
+}

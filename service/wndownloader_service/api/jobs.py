@@ -82,7 +82,20 @@ def cancel_job(job_id: str, context: ContextDep) -> JobOut:
     return JobOut.from_row(job)
 
 
-@router.get("/events", response_model=None)
+@router.get(
+    "/events",
+    response_model=EventListOut,
+    responses={
+        200: {
+            "description": "SSE stream, or one JSON batch when poll=true.",
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                }
+            },
+        }
+    },
+)
 def stream_events(
     request: Request,
     context: ContextDep,
