@@ -19,6 +19,8 @@ from fenrirealm.config import (
     USER_DATA_DIR,
     REQUEST_DELAY,
     REQUEST_JITTER,
+    FAST_DELAY,
+    FAST_JITTER,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,6 +58,31 @@ def _get_context() -> BrowserContext:
             logger.debug("Launched persistent context using default Chromium.")
 
     return _context
+
+
+def resolve_pacing(
+    fast_mode: bool = False,
+    delay: Optional[float] = None,
+    jitter: Optional[float] = None,
+) -> tuple[float, float]:
+    """Resolve Fenrir Realm chapter-loop delay/jitter values.
+
+    Explicit ``delay``/``jitter`` values win. Otherwise the source-local Fenrir
+    defaults are used for normal mode and the source-local fast defaults for
+    ``fast_mode=True``. The adapter calls this so Novelight's global defaults
+    cannot leak into Fenrir runs.
+    """
+    resolved_delay = (
+        delay
+        if delay is not None
+        else (FAST_DELAY if fast_mode else REQUEST_DELAY)
+    )
+    resolved_jitter = (
+        jitter
+        if jitter is not None
+        else (FAST_JITTER if fast_mode else REQUEST_JITTER)
+    )
+    return float(resolved_delay), float(resolved_jitter)
 
 
 def fetch_chapter_html(url: str, timeout: int = 60_000) -> str:

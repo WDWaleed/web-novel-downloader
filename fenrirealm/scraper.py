@@ -43,14 +43,12 @@ from fenrirealm.config import (
     BASE_URL,
     CHAPTER_URL_TEMPLATE,
     FIRST_CHAPTER,
-    REQUEST_DELAY,
-    REQUEST_JITTER,
     SERIES_TITLE,
     SERIES_AUTHOR,
     SERIES_SLUG,
     EPUB_FILENAME,
 )
-from fenrirealm.fetcher import fetch_chapter_html, close_browser
+from fenrirealm.fetcher import close_browser, fetch_chapter_html, resolve_pacing
 from fenrirealm.parser import parse_fenrirealm_chapter, is_end_of_series
 from fetcher import download_cover_image, sleep_with_jitter  # reuse existing rate-limiter
 from manifest import ManifestStore
@@ -241,9 +239,12 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
 
     start_ch: int = getattr(args, "start_chapter", FIRST_CHAPTER)
     max_ch: int = getattr(args, "max_chapters", 0)   # 0 = unlimited
-    delay: float = getattr(args, "delay", REQUEST_DELAY)
-    jitter: float = getattr(args, "jitter", REQUEST_JITTER)
     force: bool = getattr(args, "force", False)
+    delay, jitter = resolve_pacing(
+        fast_mode=bool(getattr(args, "fast", False)),
+        delay=getattr(args, "delay", None),
+        jitter=getattr(args, "jitter", None),
+    )
 
     # Resolve cover image (Issue 7: automatic cover fetching and embedding)
     cover_image_path: Optional[str] = getattr(args, "cover", None)
@@ -345,91 +346,104 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                     progress.advance(task_id)
                     continue
 
-                # Fetch HTML
+                # Fetch, parse, and save inside the per-chapter handler so one
+                # malformed page or failed write cannot abort the whole run.
                 try:
                     html = fetch_chapter_html(url)
+                    chapter = parse_fenrirealm_chapter(html, chapter_number, url)
+
+                    if chapter is None:
+                        if is_end_of_series(html):
+                            logger.info(
+                                "Explicit end-of-series signal at chapter %d (%s).",
+                                chapter_number,
+                                url,
+                            )
+                            break
+
+                        consecutive_misses += 1
+                        logger.warning(
+                            "Chapter %d missing (gap?) at %s. Consecutive misses: %d/%d",
+                            chapter_number,
+                            url,
+                            consecutive_misses,
+                            MAX_GAP,
+                        )
+                        rows.append({
+                            "ordinal": chapter_number,
+                            "chapter_number": chapter_number,
+                            "title": f"Ch. {chapter_number}",
+                            "status": STATUS_GAP,
+                        })
+                        if consecutive_misses >= MAX_GAP:
+                            logger.warning("Max gap reached. Stopping.")
+                            break
+                        chapter_number += 1
+                        progress.advance(task_id)
+                        sleep_with_jitter(delay, jitter)
+                        continue
+
+                    if not chapter.body_html.strip():
+                        logger.warning(
+                            "Chapter %d fetched but content is empty (challenge not resolved?) at %s.",
+                            chapter_number,
+                            url,
+                        )
+                        consecutive_misses += 1
+                        rows.append({
+                            "ordinal": chapter_number,
+                            "chapter_number": chapter_number,
+                            "title": chapter.display_title,
+                            "status": STATUS_EMPTY,
+                        })
+                        if consecutive_misses >= MAX_GAP:
+                            logger.warning("Too many empty chapters. Stopping.")
+                            break
+                        chapter_number += 1
+                        progress.advance(task_id)
+                        sleep_with_jitter(delay, jitter)
+                        continue
+
+                    # Save
+                    consecutive_misses = 0
+                    saved_path = save_chapter_file(
+                        chapter,
+                        output_dir=chapters_dir,
+                        lang=lang,
+                        use_volumes=False,
+                        manifest=manifest,
+                    )
+                    selected_files.append(saved_path)
+                    rows.append({
+                        "ordinal": chapter_number,
+                        "chapter_number": chapter_number,
+                        "title": chapter.display_title,
+                        "status": STATUS_SAVED,
+                    })
+                    fetched += 1
+                    chapter_number += 1
+                    progress.advance(task_id)
                 except Exception as exc:
-                    logger.error("Failed to fetch chapter %d: %s", chapter_number, exc)
+                    logger.error(
+                        "Chapter %d failed at %s: %s",
+                        chapter_number,
+                        url,
+                        exc,
+                    )
                     rows.append({
                         "ordinal": chapter_number,
                         "chapter_number": chapter_number,
                         "title": f"Ch. {chapter_number}",
                         "status": STATUS_ERROR,
                     })
-                    chapter_number += 1
                     consecutive_misses += 1
                     if consecutive_misses >= MAX_GAP:
                         logger.warning("Too many consecutive errors. Stopping.")
                         break
-                    progress.advance(task_id)
-                    sleep_with_jitter(delay, jitter)
-                    continue
-
-                # Parse
-                chapter = parse_fenrirealm_chapter(html, chapter_number, url)
-
-                if chapter is None:
-                    if is_end_of_series(html):
-                        logger.info("End of series detected at chapter %d.", chapter_number)
-                        break
-                    consecutive_misses += 1
-                    logger.warning(
-                        "Chapter %d missing (gap?). Consecutive misses: %d/%d",
-                        chapter_number, consecutive_misses, MAX_GAP,
-                    )
-                    rows.append({
-                        "ordinal": chapter_number,
-                        "chapter_number": chapter_number,
-                        "title": f"Ch. {chapter_number}",
-                        "status": STATUS_GAP,
-                    })
-                    if consecutive_misses >= MAX_GAP:
-                        logger.warning("Max gap reached. Stopping.")
-                        break
                     chapter_number += 1
                     progress.advance(task_id)
                     sleep_with_jitter(delay, jitter)
                     continue
-
-                if not chapter.body_html.strip():
-                    logger.warning(
-                        "Chapter %d fetched but content is empty (challenge not resolved?).",
-                        chapter_number,
-                    )
-                    rows.append({
-                        "ordinal": chapter_number,
-                        "chapter_number": chapter_number,
-                        "title": chapter.display_title,
-                        "status": STATUS_EMPTY,
-                    })
-                    chapter_number += 1
-                    consecutive_misses += 1
-                    if consecutive_misses >= MAX_GAP:
-                        logger.warning("Too many empty chapters. Stopping.")
-                        break
-                    progress.advance(task_id)
-                    sleep_with_jitter(delay, jitter)
-                    continue
-
-                # Save
-                consecutive_misses = 0
-                saved_path = save_chapter_file(
-                    chapter,
-                    output_dir=chapters_dir,
-                    lang=lang,
-                    use_volumes=False,
-                    manifest=manifest,
-                )
-                selected_files.append(saved_path)
-                rows.append({
-                    "ordinal": chapter_number,
-                    "chapter_number": chapter_number,
-                    "title": chapter.display_title,
-                    "status": STATUS_SAVED,
-                })
-                fetched += 1
-                chapter_number += 1
-                progress.advance(task_id)
 
                 # Rate-limit only between requests
                 if max_ch == 0 or fetched < max_ch:

@@ -29,6 +29,22 @@ SAMPLE_404_HTML = """
 </body></html>
 """
 
+SAMPLE_END_OF_SERIES_HTML = """
+<html><body>
+  <div class="notice">You have reached the end of the series.</div>
+</body></html>
+"""
+
+SAMPLE_NO_PARAGRAPH_HTML = """
+<html><body>
+  <div class="chapter-view">
+    <div class="text-center"><h2>Escaped Fallback</h2></div>
+    <div class="reader-area">AT&amp;T &lt;3 &gt; 2
+second line</div>
+  </div>
+</body></html>
+"""
+
 # Realistic-ish series overview fixture
 SAMPLE_SERIES_HTML = """
 <!doctype html>
@@ -106,11 +122,24 @@ class TestFenrirRealmParser(unittest.TestCase):
         )
         self.assertIsNone(ch)
 
-    def test_is_end_of_series_true_on_404(self):
-        self.assertTrue(is_end_of_series(SAMPLE_404_HTML))
+    def test_is_end_of_series_false_on_generic_404(self):
+        # A bare 404/"not found" page is a transient gap, not the end.
+        self.assertFalse(is_end_of_series(SAMPLE_404_HTML))
+
+    def test_is_end_of_series_true_on_explicit_signal(self):
+        self.assertTrue(is_end_of_series(SAMPLE_END_OF_SERIES_HTML))
 
     def test_is_end_of_series_false_on_valid(self):
         self.assertFalse(is_end_of_series(SAMPLE_CHAPTER_HTML))
+
+    def test_no_paragraph_fallback_escapes_html(self):
+        ch = parse_fenrirealm_chapter(
+            SAMPLE_NO_PARAGRAPH_HTML, chapter_number=1, url="https://example.com/1"
+        )
+        self.assertIsNotNone(ch)
+        self.assertIn("<p>AT&amp;T &lt;3 &gt; 2</p>", ch.body_html)
+        self.assertIn("<p>second line</p>", ch.body_html)
+        self.assertNotIn("AT&T <3", ch.body_html)
 
 
 class TestFenrirRealmSeriesInfo(unittest.TestCase):

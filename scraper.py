@@ -552,13 +552,19 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "-d",
         type=float,
         default=argparse.SUPPRESS,
-        help="Seconds delay between HTTP requests (default: 0.5s, or 0.1s with --fast)",
+        help=(
+            "Seconds delay between HTTP requests (default: 0.5s Novelight, "
+            "1.5s Fenrir Realm/Royal Road; 0.1s with --fast)"
+        ),
     )
     parser.add_argument(
         "--jitter",
         type=float,
         default=argparse.SUPPRESS,
-        help="Random variation (+/- seconds) applied to delay (default: 0.2s, or 0.05s with --fast)",
+        help=(
+            "Random variation (+/- seconds) applied to delay (default: 0.2s "
+            "Novelight, 0.5s Fenrir Realm/Royal Road; 0.05s with --fast)"
+        ),
     )
 
     # Output Paths & Files
@@ -687,11 +693,11 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         args.source = detect_source(target_url, default="novelight")
 
     # Resolve delay and jitter defaults based on --fast flag and explicit overrides.
-    # Royal Road resolves its own source-local defaults in its orchestrator, so
-    # only explicit CLI overrides are forwarded for that source.
+    # Fenrir Realm and Royal Road resolve their own source-local defaults in
+    # their adapters, so only explicit CLI overrides are forwarded.
     delay = getattr(args, "delay", None)
     jitter = getattr(args, "jitter", None)
-    if getattr(args, "source", "novelight") == "royalroad":
+    if getattr(args, "source", "novelight") in ("fenrirealm", "royalroad"):
         args.delay = delay
         args.jitter = jitter
     elif args.fast:

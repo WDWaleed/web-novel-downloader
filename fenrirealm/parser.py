@@ -4,6 +4,7 @@ Extracts title, body, and novel metadata using BeautifulSoup.
 """
 
 from __future__ import annotations
+import html as html_module
 import logging
 import re
 from typing import Optional
@@ -67,11 +68,12 @@ def parse_fenrirealm_chapter(
             if text:
                 paragraphs.append(f"<p>{p.decode_contents().strip()}</p>")
     else:
-        # Fallback: treat newline-separated lines as paragraphs
+        # Fallback: treat newline-separated lines as paragraphs. Escape the
+        # decoded text so literal &, <, and > cannot break the saved markup.
         for line in reader_area.get_text().split("\n"):
             line = line.strip().replace("\xa0", "")
             if line:
-                paragraphs.append(f"<p>{line}</p>")
+                paragraphs.append(f"<p>{html_module.escape(line)}</p>")
 
     body_html = "\n".join(paragraphs)
 
@@ -96,17 +98,32 @@ def parse_fenrirealm_chapter(
     )
 
 
+# Explicit end markers only. Generic "404"/"not found" pages are transient
+# gaps: Fenrir has no index, so a single miss must not truncate the series.
+END_OF_SERIES_SIGNALS: tuple[str, ...] = (
+    "no more chapters",
+    "no further chapters",
+    "you have reached the end",
+    "reached the end of the series",
+    "end of the series",
+    "series has ended",
+    "series is complete",
+    "this is the last chapter",
+)
+
+
 def is_end_of_series(html: str) -> bool:
-    """
-    Heuristic: if the page has no div.chapter-view AND contains common
-    'not found' / 404 indicators, we have reached the end of the series.
+    """Return True only when the page carries an explicit end-of-series marker.
+
+    A page without ``div.chapter-view`` is not enough: generic error and
+    "not found" pages are treated as transient gaps by the caller so the
+    ``MAX_GAP`` tolerance can advance past them.
     """
     soup = BeautifulSoup(html, "html.parser")
     if soup.select_one(SELECTOR_CHAPTER_VIEW):
         return False
     page_text = soup.get_text(separator=" ", strip=True).lower()
-    not_found_signals = ["404", "not found", "chapter not found", "page not found"]
-    return any(sig in page_text for sig in not_found_signals)
+    return any(signal in page_text for signal in END_OF_SERIES_SIGNALS)
 
 
 def _normalize_series_url(url_or_slug: str) -> str:

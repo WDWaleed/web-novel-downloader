@@ -28,6 +28,8 @@ USER_DATA_DIR: str = os.path.join(
 # Scraping controls (overrideable via CLI)
 REQUEST_DELAY: float = 1.5      # seconds between chapter fetches (be gentle)
 REQUEST_JITTER: float = 0.5
+FAST_DELAY: float = 0.1         # --fast chapter pacing
+FAST_JITTER: float = 0.05
 
 # Output
 SERIES_TITLE: str = "Absolute Regression"

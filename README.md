@@ -157,8 +157,8 @@ WNDownloader will:
 | `--start-chapter`  | `--start`, `-s`                | `1`           | 1-based start offset in the chapter list (chapter number for Fenrir Realm)     |
 | `--max-chapters`   | `--chapters`, `-n`             | `0`           | Maximum number of chapters to download (`0` = all available)                   |
 | `--fast`           |                                | `False`       | Fast download mode (`0.1s` delay, `0.05s` jitter)                              |
-| `--delay`          | `-d`                           | `0.5`         | Base delay in seconds between chapter requests (Royal Road: `1.5`)             |
-| `--jitter`         |                                | `0.2`         | Random variation (+/- seconds) added to delay (Royal Road: `0.5`)              |
+| `--delay`          | `-d`                           | `0.5`         | Base delay in seconds between chapter requests (Fenrir Realm/Royal Road: `1.5`) |
+| `--jitter`         |                                | `0.2`         | Random variation (+/- seconds) added to delay (Fenrir Realm/Royal Road: `0.5`)  |
 | `--rr-fallback`    | `--no-rr-fallback`             | `True`        | Use Playwright when Royal Road returns a challenge page                        |
 | `--rr-headless`    | `--no-rr-headless`             | `False`       | Run the Royal Road fallback browser headless                                   |
 | `--free-only`      |                                | `True`        | Only download free (unlocked) chapters (Novelight)                             |
@@ -177,7 +177,7 @@ WNDownloader will:
 | `--list-only`      |                                | `False`       | Display the chapter index table and exit (Novelight and Royal Road)            |
 | `--verbose`        | `-v`                           | `False`       | Enable verbose debug logging output                                            |
 
-Royal Road resolves its own pacing defaults: `1.5s` delay / `0.5s` jitter normally, or `0.1s` / `0.05s` with `--fast`. Explicit `--delay`/`--jitter` values always win.
+Fenrir Realm and Royal Road resolve their own pacing defaults: `1.5s` delay / `0.5s` jitter normally, or `0.1s` / `0.05s` with `--fast`. Novelight keeps the shared `0.5s` / `0.2s` defaults. Explicit `--delay`/`--jitter` values always win.
 
 #### Workflow capability matrix
 
