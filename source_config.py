@@ -23,6 +23,7 @@ class SourceCapabilities:
     list_only: bool
     volumes: bool
     free_only: bool
+    updates: bool
     start: bool = True
     max: bool = True
 
@@ -33,6 +34,7 @@ class SourceCapabilities:
             "list_only": self.list_only,
             "volumes": self.volumes,
             "free_only": self.free_only,
+            "updates": self.updates,
             "start": self.start,
             "max": self.max,
         }
@@ -74,6 +76,7 @@ SOURCE_CONFIGS: dict[str, SourceConfig] = {
             list_only=True,
             volumes=True,
             free_only=True,
+            updates=True,
         ),
     ),
     "fenrirealm": SourceConfig(
@@ -93,6 +96,7 @@ SOURCE_CONFIGS: dict[str, SourceConfig] = {
             list_only=False,
             volumes=False,
             free_only=False,
+            updates=False,
         ),
     ),
     "royalroad": SourceConfig(
@@ -112,6 +116,7 @@ SOURCE_CONFIGS: dict[str, SourceConfig] = {
             list_only=True,
             volumes=False,
             free_only=False,
+            updates=True,
         ),
     ),
 }

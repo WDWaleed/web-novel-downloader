@@ -94,6 +94,36 @@ def validate_workflow(args) -> None:
         raise ValueError(f"Unknown source {source!r}.")
     capabilities = source_entry.capabilities
 
+    check_updates = bool(getattr(args, "check_updates", False))
+    new_only = bool(getattr(args, "new_only", False))
+
+    if (check_updates or new_only) and not capabilities.updates:
+        flag = "--check-updates" if check_updates else "--new-only"
+        raise ValueError(
+            f"unsupported_capability: {flag} is not supported for source "
+            f"{source!r}; Fenrir Realm exposes only sequential chapter "
+            "numbers and no stable chapter index, so updates cannot be "
+            "compared. Use a normal download or --build-only instead."
+        )
+    if check_updates and new_only:
+        raise ValueError(
+            "--check-updates and --new-only are mutually exclusive; run the "
+            "check first, then request the delta."
+        )
+    if (check_updates or new_only) and getattr(args, "build_only", False):
+        raise ValueError(
+            "--check-updates/--new-only cannot be combined with --build-only; "
+            "both update modes fetch the remote chapter index."
+        )
+    if (check_updates or new_only) and getattr(args, "list_only", False):
+        raise ValueError(
+            "--check-updates/--new-only cannot be combined with --list-only."
+        )
+    if (check_updates or new_only) and getattr(args, "fetch_info", False):
+        raise ValueError(
+            "--check-updates/--new-only cannot be combined with --info."
+        )
+
     if getattr(args, "list_only", False) and not capabilities.list_only:
         raise ValueError(
             f"--list-only is not supported for source {source!r}; "
@@ -126,10 +156,12 @@ def validate_workflow(args) -> None:
             f"--epub-scope must be one of {EPUB_SCOPE_SELECTED!r} or "
             f"{EPUB_SCOPE_LIBRARY!r}."
         )
-    if scope == EPUB_SCOPE_SELECTED and getattr(args, "build_only", False):
+    if scope == EPUB_SCOPE_SELECTED and (
+        getattr(args, "build_only", False) or new_only
+    ):
         raise ValueError(
-            "--epub-scope selected cannot be combined with --build-only; "
-            "build-only compiles the saved library."
+            "--epub-scope selected cannot be combined with --build-only or "
+            "--new-only; both compile the saved library."
         )
 
     if (
@@ -223,12 +255,13 @@ def resolve_epub_scope(args) -> str:
     """
     scope = getattr(args, "epub_scope", None)
     build_only = bool(getattr(args, "build_only", False))
+    new_only = bool(getattr(args, "new_only", False))
     if scope is None:
-        return EPUB_SCOPE_LIBRARY if build_only else EPUB_SCOPE_SELECTED
-    if scope == EPUB_SCOPE_SELECTED and build_only:
+        return EPUB_SCOPE_LIBRARY if (build_only or new_only) else EPUB_SCOPE_SELECTED
+    if scope == EPUB_SCOPE_SELECTED and (build_only or new_only):
         raise ValueError(
-            "--epub-scope selected cannot be combined with --build-only; "
-            "build-only compiles the saved library."
+            "--epub-scope selected cannot be combined with --build-only or "
+            "--new-only; both compile the saved library."
         )
     return scope
 

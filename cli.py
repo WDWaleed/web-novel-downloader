@@ -239,8 +239,8 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Chapters to include in the EPUB: 'selected' = only chapters "
             "selected by this run; 'library' = every saved chapter for the "
-            "novel (default: selected, or library for --build-only and "
-            "background updates)"
+            "novel (default: selected, or library for --build-only, "
+            "--new-only, and background updates)"
         ),
     )
     parser.add_argument(
@@ -252,6 +252,22 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--list-only",
         action="store_true",
         help="Fetch and display chapter index table, then exit",
+    )
+    parser.add_argument(
+        "--check-updates",
+        action="store_true",
+        help=(
+            "Fetch the remote index and report new, removed, and reordered "
+            "chapters without downloading chapter pages"
+        ),
+    )
+    parser.add_argument(
+        "--new-only",
+        action="store_true",
+        help=(
+            "Download only chapters missing from the manifest, then rebuild "
+            "the EPUB from all retained and new chapters"
+        ),
     )
     parser.add_argument(
         "--rr-fallback",

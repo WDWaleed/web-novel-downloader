@@ -26,6 +26,7 @@ from novelight.fetcher import fetch_chapter_index, fetch_novel_details
 from novelight.parser import ChapterMeta, is_chapter_content_empty, parse_chapter
 from results import ChapterResult, DownloadStatus, RunReport
 from source_config import resolve_pacing
+from updates import diff_manifest, has_download_failures, remote_from_novelight
 from workflow import (
     EpubMetadata,
     finalize_epub,
@@ -216,6 +217,31 @@ def scrape_novelight(args: argparse.Namespace) -> None:
             total_selected,
         )
 
+        check_updates = bool(getattr(args, "check_updates", False))
+        new_only = bool(getattr(args, "new_only", False))
+        manifest: ManifestStore | None = None
+        diff = None
+
+        if check_updates or new_only:
+            manifest = ManifestStore(
+                args.output_dir,
+                source="novelight",
+                source_novel_id=str(args.book_id),
+                source_url=novel_url,
+                title=args.title or "",
+                author=args.author or "",
+            )
+            diff = diff_manifest(
+                manifest.manifest,
+                remote_from_novelight(all_chapters),
+                is_complete=manifest.is_complete,
+            )
+            args.update_diff = diff.to_dict()
+
+            if check_updates:
+                ui.print_update_summary(diff)
+                return
+
         # If list-only mode, display table and exit
         if getattr(args, "list_only", False):
             ui.console.print(
@@ -225,6 +251,18 @@ def scrape_novelight(args: argparse.Namespace) -> None:
                 )
             )
             return
+
+        if new_only:
+            assert diff is not None
+            target_chapters = [
+                chapter
+                for chapter in target_chapters
+                if chapter.chapter_id in diff.download_ids
+            ]
+            total_selected = len(target_chapters)
+            if not target_chapters:
+                ui.print_update_summary(diff)
+                return
 
         if not target_chapters:
             logger.warning("No chapters match the selected criteria.")
@@ -238,14 +276,15 @@ def scrape_novelight(args: argparse.Namespace) -> None:
             jitter=getattr(args, "jitter", None),
         )
 
-        manifest = ManifestStore(
-            args.output_dir,
-            source="novelight",
-            source_novel_id=str(args.book_id),
-            source_url=novel_url,
-            title=args.title or "",
-            author=args.author or "",
-        )
+        if manifest is None:
+            manifest = ManifestStore(
+                args.output_dir,
+                source="novelight",
+                source_novel_id=str(args.book_id),
+                source_url=novel_url,
+                title=args.title or "",
+                author=args.author or "",
+            )
 
         cover_image_path = resolve_cover(
             args,
@@ -399,6 +438,21 @@ def scrape_novelight(args: argparse.Namespace) -> None:
 
         if report.chapters:
             ui.print_chapter_summary(report.chapters)
+
+        if new_only and not getattr(args, "no_epub", False) and (
+            interrupted or has_download_failures(report.chapters)
+        ):
+            logger.warning(
+                "Keeping the previous EPUB because a new chapter failed."
+            )
+            ui.console.print(
+                "[yellow]Keeping the previous EPUB because at least one new "
+                "chapter failed or the run was interrupted.[/yellow]"
+            )
+            previous_epub = os.path.join(args.output_dir, args.epub_filename)
+            if os.path.isfile(previous_epub):
+                args.epub_path = previous_epub
+            return
 
     # Phase 4: Compile EPUB through the shared finalizer.
     finalize_epub(

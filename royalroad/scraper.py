@@ -38,6 +38,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
+import ui
 from epub_builder import (
     build_epub,
     get_chapter_write_path,
@@ -66,6 +67,7 @@ from royalroad.parser import (
     parse_royalroad_fiction_info,
     parse_royalroad_url,
 )
+from updates import diff_manifest, has_download_failures, remote_from_royalroad
 from workflow import (
     EpubMetadata,
     finalize_epub,
@@ -351,6 +353,29 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         url=info.url,
     )
 
+    check_updates = bool(getattr(args, "check_updates", False))
+    new_only = bool(getattr(args, "new_only", False))
+    manifest: ManifestStore | None = None
+    diff = None
+    if check_updates or new_only:
+        manifest = ManifestStore(
+            args.output_dir,
+            source="royalroad",
+            source_novel_id=info.fiction_id or context.slug,
+            source_url=info.url,
+            title=args.title or "",
+            author=args.author or "",
+        )
+        diff = diff_manifest(
+            manifest.manifest,
+            remote_from_royalroad(all_chapters),
+            is_complete=manifest.is_complete,
+        )
+        args.update_diff = diff.to_dict()
+        if check_updates:
+            ui.print_update_summary(diff)
+            return
+
     target_chapters = filter_royalroad_chapters(
         all_chapters,
         start_chapter=getattr(args, "start_chapter", 1),
@@ -361,6 +386,20 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         len(all_chapters),
         len(target_chapters),
     )
+
+    if new_only:
+        assert diff is not None
+        target_chapters = [
+            chapter
+            for chapter in target_chapters
+            if chapter.chapter_id in diff.download_ids
+        ]
+        logger.info(
+            "Delta download selected %d chapter(s).", len(target_chapters)
+        )
+        if not target_chapters:
+            ui.print_update_summary(diff)
+            return
 
     if not target_chapters:
         logger.warning("No chapters match the selected criteria.")
@@ -381,14 +420,15 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         fallback_to_existing=False,
     )
 
-    manifest = ManifestStore(
-        args.output_dir,
-        source="royalroad",
-        source_novel_id=info.fiction_id or context.slug,
-        source_url=info.url,
-        title=args.title or "",
-        author=args.author or "",
-    )
+    if manifest is None:
+        manifest = ManifestStore(
+            args.output_dir,
+            source="royalroad",
+            source_novel_id=info.fiction_id or context.slug,
+            source_url=info.url,
+            title=args.title or "",
+            author=args.author or "",
+        )
 
     # Refresh ordinals for the whole TOC and move cached files when the author
     # reorders chapters. Identity remains the source chapter ID.
@@ -578,6 +618,19 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
             "EPUB creation skipped because the Royal Road run was interrupted "
             "by a challenge page. Re-run after the challenge is resolved."
         )
+        return
+
+    if new_only and not getattr(args, "no_epub", False) and (
+        interrupted or has_download_failures(report.chapters)
+    ):
+        logger.warning("Keeping the previous EPUB because a new chapter failed.")
+        console.print(
+            "[yellow]Keeping the previous EPUB because at least one new "
+            "chapter failed or the run was interrupted.[/yellow]"
+        )
+        previous_epub = os.path.join(args.output_dir, args.epub_filename)
+        if os.path.isfile(previous_epub):
+            args.epub_path = previous_epub
         return
 
     finalize_epub(

@@ -27,6 +27,7 @@ from rich.table import Table
 from novelight.fetcher import fetch_novel_details, normalize_novel_url
 from novelight.parser import ChapterMeta, NovelInfo
 from results import ChapterResult, render_status
+from updates import ChapterDiff
 from utils import detect_source
 
 console = Console(highlight=False)
@@ -92,6 +93,47 @@ def print_chapter_summary(chapters: list[ChapterResult]) -> None:
     """Render the end-of-run chapter status table."""
     console.print()
     console.print(_build_chapter_table(chapters))
+
+
+def print_update_summary(diff: ChapterDiff) -> None:
+    """Render the manifest diff used by update checking and delta downloads."""
+    console.print()
+    if diff.up_to_date:
+        console.print(
+            "[bold green]Up to date.[/bold green] No new, removed, reordered, "
+            "or incomplete chapters."
+        )
+        console.print()
+        return
+
+    table = Table(title="Chapter Updates")
+    table.add_column("Change", style="cyan", no_wrap=True)
+    table.add_column("Chapter")
+    table.add_column("Details", style="dim")
+
+    for chapter in diff.new:
+        table.add_row("New", f"{chapter.ordinal}. {chapter.title}", "")
+    for record in diff.removed:
+        table.add_row(
+            "Removed",
+            f"{record.ordinal}. {record.title}",
+            "not in the remote index",
+        )
+    for entry in diff.reordered:
+        table.add_row(
+            "Reordered",
+            f"{entry['new_ordinal']}. {entry['title']}",
+            f"was {entry['old_ordinal']}",
+        )
+    for chapter in diff.incomplete:
+        table.add_row(
+            "Incomplete",
+            f"{chapter.ordinal}. {chapter.title}",
+            "local file missing or damaged",
+        )
+
+    console.print(table)
+    console.print()
 
 
 def display_novel_info(
