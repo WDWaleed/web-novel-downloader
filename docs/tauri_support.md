@@ -1,7 +1,7 @@
 # WNDownloader desktop — development and support
 
-Status: **M8.6 close-out — `v2.0.0-beta.1` feature-complete desktop**, on top of
-the `v2.0.0-alpha.2` library/API service. M6 adds the Tauri shell, supervised
+Status: **M9.4 browser challenge and profile management**, on top of the
+`v2.0.0-beta.1` feature-complete desktop. M6 adds the Tauri shell, supervised
 Python sidecar, React app shell, generated API client, and Windows integration.
 M7 adds the library screen, add-novel preview flow, novel detail and virtualized
 chapter list, and metadata/cover/update settings. M8.1 adds the Activity screen
@@ -16,11 +16,12 @@ dialog, Open EPUB and Reveal files actions, and EPUB size, chapter-count, and
 last-built facts. M8.5 adds targeted retry for failed chapters, resume for
 cancelled or interrupted jobs, restart recovery and manifest reconciliation,
 safe failure diagnostics, and a browser-verification handoff for
-`challenge_required` failures; the full browser workflow remains M9.4. M8.6 sets
-every manifest to `2.0.0-beta.1`, adds the update/EPUB reference and A6
-acceptance checklist below, and tags the feature-complete desktop beta
-`v2.0.0-beta.1`; packaging, the bundled service, installer, and auto-update
-remain M9–M10 work.
+`challenge_required` failures. M8.6 sets every manifest to `2.0.0-beta.1`, adds
+the update/EPUB reference and A6 acceptance checklist below, and tags the
+feature-complete desktop beta `v2.0.0-beta.1`. M9.4 adds the guided
+visible-browser challenge flow and the Settings browser-profile panel for
+Fenrir Realm and Royal Road; packaging, the bundled service, installer, and
+auto-update remain M10 work.
 
 The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
 chapter files, covers, or EPUBs. It reads and mutates library state through the
@@ -372,12 +373,18 @@ Failed job cards offer a recovery action based on their state:
 - Other failed jobs show **Retry**, which resumes the same job type and payload
   or targets the failed chapters recorded for the novel.
 - `challenge_required` failures show a browser-verification warning instead of
-  a direct retry. **Verify in browser** opens a dialog explaining that the
-  source requires manual verification, shows the stopped chapter and safe
-  diagnostics, and offers **Retry when verified**. The app never opens a
-  browser or solves CAPTCHAs automatically in M8.5; that workflow is scheduled
-  for M9.4. Other source errors stay per-chapter and do not stop the rest of a
-  job.
+  a direct retry. **Verify in browser** opens the browser-verification dialog,
+  which explains that the source requires manual verification, shows the
+  stopped chapter and safe diagnostics, and never solves CAPTCHAs
+  automatically. For Fenrir Realm and Royal Road the dialog offers **Open
+  browser** (a visible browser opens on the source's own page using that
+  source's persistent profile), waits with a five-minute countdown while the
+  browser is open, and closes the browser and retries when the user chooses
+  **I'm done, retry**; **Cancel** closes the browser and the dialog, and an
+  expired countdown closes the browser and shows a timeout notice. **Retry when
+  verified** stays available for users who verified elsewhere, and is the only
+  action for sources without a browser profile (Novelight). Other source errors
+  stay per-chapter and do not stop the rest of a job.
 
 The novel detail screen shows **Retry failed** when failed or missing chapters
 are recorded, retries only failed update chapters from the partial-failure
@@ -490,6 +497,104 @@ M8.6 close-out commit:
   (including cancelling the save dialog and saving over the current EPUB being
   rejected). Confirm the detail screen shows EPUB size, chapter count, and
   last-built time.
+
+## Browser challenges and profiles
+
+Fenrir Realm and Royal Road each keep **one persistent Playwright profile** so
+a human verification challenge only has to be solved once. Novelight has no
+browser profile. Profiles are never copied or shared between sources, and the
+service never opens a browser on its own, never solves CAPTCHAs, and never
+automates a challenge.
+
+### Guided challenge flow
+
+When a job fails with `challenge_required`, the job error carries the stopped
+chapter and the five-field diagnostics (including the source). The Activity
+card and the novel detail notice open the **Browser verification required**
+dialog, which:
+
+- explains that the source stopped the job and that WNDownloader never solves
+  CAPTCHAs automatically;
+- shows the stopped chapter, error code, and safe diagnostics;
+- offers **Open browser**, which asks the service to launch a visible browser
+  on the source's own login page using that source's profile (the profile
+  browser never navigates to arbitrary user URLs);
+- waits while the browser is open, showing the browser state and a five-minute
+  countdown; **I'm done, retry** closes the browser first and then retries the
+  job, **Cancel** closes the browser and the dialog, and an expired countdown
+  closes the browser and shows a timeout notice with **Open browser** available
+  again;
+- keeps **Retry when verified** for users who verified elsewhere; for a source
+  without a browser profile (Novelight) it is the only retry action and the
+  dialog says so.
+
+Closing the profile browser before retrying matters: the profile folder is
+locked while a browser uses it, and the retry job's own Playwright fallback
+needs the same folder to reuse the saved verification state.
+
+### Profile management in Settings
+
+The Settings screen has a **Source verification profiles** panel with one row
+per profile source (Fenrir Realm and Royal Road):
+
+- **Path** — the profile folder, with a badge showing **Profile saved**,
+  **Browser open**, or **Not created yet**.
+- **Open browser** / **Close browser** — launches or closes the visible
+  persistent browser for that source at its login page. The panel polls the
+  service every two seconds while a browser is open, so closing the browser
+  window manually updates the row.
+- **Test profile** — probes the source page headlessly with this profile and
+  reports **Profile OK**, **Verification needed** (still challenged), or
+  **Test failed** with the reason. Disabled while the visible browser is open.
+- **Reset profile** — opens a confirmation dialog that names the folder, warns
+  that cookies and verification state for this source are deleted and that the
+  action cannot be undone, and states that the other source's profile is not
+  touched. Reset is only enabled when the folder exists and is rejected while
+  the browser is open.
+
+The service exposes the same operations over the loopback API (bearer token
+required):
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/api/profiles` | All three sources with `supports_profile`, `path`, `exists`, `browser_open`, `login_url`, `timeout_seconds` |
+| GET | `/api/profiles/{source}` | One source's profile state |
+| POST | `/api/profiles/{source}/open` | Open the visible profile browser at the source login page |
+| POST | `/api/profiles/{source}/close` | Close the visible profile browser (idempotent) |
+| POST | `/api/profiles/{source}/reset` | Delete the profile folder; body `{"confirm": true}` is required |
+| POST | `/api/profiles/{source}/test` | Headless probe returning `ok`, `status`, `message`, `checked_at` |
+
+Errors use the standard envelope: `unsupported_capability` (409) for
+Novelight or a source without a profile, `not_found` (404) for an unknown
+source, `validation_error` (422) when reset lacks `confirm: true`, `conflict`
+(409) when reset or test is requested while the browser is open, and
+`browser_error` (503) when the visible browser cannot be launched.
+
+### Challenge and profile acceptance checklist (A6)
+
+Run `npm --prefix desktop run tauri dev` and confirm the service reaches
+**Ready**. Use a real challenge if one appears, or the mocked flow covered by
+the desktop suite; report any issue before the M9.5 close-out commit:
+
+- [ ] **Challenge dialog:** Trigger a `challenge_required` failure (or the
+  mocked flow). Confirm the **Browser verification required** dialog explains
+  that a visible browser opens, states that CAPTCHAs are never solved
+  automatically, and shows the stopped chapter, error code, and diagnostics.
+- [ ] **Open browser:** Choose **Open browser**; confirm a visible browser
+  window opens on the source's own page and the dialog shows the browser-open
+  note with a countdown and **I'm done, retry**.
+- [ ] **I'm done, retry:** Complete the verification in the browser, choose
+  **I'm done, retry**, and confirm the browser closes, the job is retried, and
+  the dialog closes. Cancel path: open the browser again and choose **Cancel**;
+  confirm the browser closes and the dialog closes without retrying.
+- [ ] **Profiles in Settings:** Confirm Fenrir Realm and Royal Road rows show
+  distinct paths and states, **Open browser** and **Close browser** work for
+  each source, and **Test profile** reports **Profile OK** or **Verification
+  needed** with a message.
+- [ ] **Reset confirmation:** Choose **Reset profile** on one source; confirm
+  the dialog names that folder and says the other source's profile is not
+  touched. **Cancel** must leave the folder intact; confirming removes only
+  that source's folder and leaves the other source's folder in place.
 
 ## Sidecar lifecycle and handshake
 
@@ -953,10 +1058,26 @@ tests with 1 ignored**, `version:check` passes at `2.0.0-beta.1`, and
 `api:types` regenerates without a diff. The A6 update/EPUB checklist is above;
 M8.6 tags `v2.0.0-beta.1` ("Feature-complete desktop beta").
 
+M9.4 gate evidence (2026-12-23): the offline Python suite passes **632 tests
+(3 skipped, OK)** with ruff, mypy, and compileall clean, the desktop suite
+passes **134 tests across 21 files**, `tsc --noEmit` and the Vite production
+build pass, `cargo test` passes **21 tests with 1 ignored**, `version:check`
+passes at `2.0.0-beta.1`, and `api:types` regenerates without a diff. Service
+coverage includes the profile list/open/close/reset/test routes, per-source
+isolation, reset confirmation and conflict handling, launch failures, shutdown,
+and a fake-browser challenge → wait → retry → success flow; desktop coverage
+includes the guided challenge dialog (open browser, waiting, done-retry,
+cancel, timeout, launch failure, unsupported-source fallback) and the Settings
+profiles panel (list, open/close, test results, reset confirmation and API
+errors, load retry). M9.4 does not tag a release; the A6 challenge/profile
+checklist is above.
+
 ## Release status
 
 - `v2.0.0-beta.1` is the latest tag and describes the feature-complete
   desktop: M6, M7, M8.1–M8.5, and the M8.6 close-out.
+- M9.4 browser challenge and profile management is committed after
+  `v2.0.0-beta.1` without a tag; M9.5 is the M9 close-out.
 - `v2.0.0-alpha.2` describes the earlier service/API layer.
 - Packaging, the bundled service executable, installer validation, and updater
-  signing remain M9–M10 work. Until then, `tauri dev` is the supported path.
+  signing remain M10 work. Until then, `tauri dev` is the supported path.
