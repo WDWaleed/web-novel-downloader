@@ -23,6 +23,7 @@ from service.wndownloader_service.api.schemas import (
     ChapterOut,
     DeleteNovelOut,
     DownloadRequest,
+    DuplicateNovelOut,
     JobOut,
     LibraryOut,
     NovelOut,
@@ -36,6 +37,7 @@ from service.wndownloader_service.api.streaming import stream_file
 from service.wndownloader_service.checks import next_check_time
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.core.errors import (
+    ConflictError,
     FilesystemError,
     NotFoundError,
     UnsupportedCapability,
@@ -96,6 +98,7 @@ def list_library(
 @router.post("/novels/preview", response_model=NovelPreviewOut)
 def preview_novel(
     payload: PreviewRequest,
+    context: ContextDep,
     previews: PreviewsDep,
     adapter_factory: AdapterFactoryDep,
 ) -> NovelPreviewOut:
@@ -104,7 +107,7 @@ def preview_novel(
         payload.url, payload.source, adapter_factory
     )
     entry = previews.add(metadata, chapters, capabilities)
-    return _preview_out(entry)
+    return _preview_out(context, entry)
 
 
 @router.post("/novels", response_model=NovelOut, status_code=201)
@@ -126,12 +129,26 @@ def add_novel(
             payload.url or "", payload.source, adapter_factory
         )
 
+    existing = context.novels.get_by_source(
+        metadata.source, metadata.source_novel_id
+    )
+    if existing is not None:
+        raise ConflictError(
+            "this novel is already in the library.",
+            details={
+                "source": metadata.source,
+                "source_novel_id": metadata.source_novel_id,
+                "existing_novel_id": existing.id,
+                "existing_title": existing.title,
+            },
+        )
+
     novel = context.novels.create(
         source=metadata.source,
         source_novel_id=metadata.source_novel_id,
         source_url=metadata.source_url,
-        slug=metadata.slug,
-        title=metadata.title,
+        slug=payload.slug or metadata.slug,
+        title=payload.title or metadata.title,
         author=metadata.author,
         description=metadata.description,
         language=metadata.language,
@@ -350,7 +367,21 @@ def download_cover(novel_id: str, context: ContextDep) -> Response:
     )
 
 
-def _preview_out(entry: PreviewEntry) -> NovelPreviewOut:
+def _preview_out(
+    context: AppContext, entry: PreviewEntry
+) -> NovelPreviewOut:
+    existing = context.novels.get_by_source(
+        entry.metadata.source, entry.metadata.source_novel_id
+    )
+    duplicate = None
+    if existing is not None:
+        counts = context.chapters.counts(existing.id)
+        duplicate = DuplicateNovelOut(
+            id=existing.id,
+            title=existing.title,
+            author=existing.author,
+            chapter_count=sum(counts.values()),
+        )
     return NovelPreviewOut.from_metadata(
         token=entry.token,
         expires_at=entry.expires_at_iso,
@@ -359,6 +390,7 @@ def _preview_out(entry: PreviewEntry) -> NovelPreviewOut:
             len(entry.chapters) if entry.capabilities.has_index else None
         ),
         capabilities=entry.capabilities,
+        duplicate=duplicate,
     )
 
 

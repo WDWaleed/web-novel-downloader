@@ -3,18 +3,9 @@ import { useEffect, useState } from "react";
 
 import { getNovelCover, queryKeys } from "../api/queries";
 import type { Novel } from "../api/types";
+import { titleInitials } from "../lib/format";
 
 type CoverNovel = Pick<Novel, "id" | "title" | "source" | "cover_path">;
-
-function initials(title: string): string {
-  const words = title.trim().split(/\s+/).filter(Boolean);
-  return (
-    words
-      .slice(0, 2)
-      .map((word) => word[0]?.toUpperCase())
-      .join("") || "?"
-  );
-}
 
 /**
  * Show the locally stored cover when one exists. The image is fetched through
@@ -58,7 +49,9 @@ export function NovelCover({
           className={`novel-cover novel-cover--fallback novel-cover--${novel.source}`}
           aria-hidden="true"
         >
-          <span className="novel-cover-initials">{initials(novel.title)}</span>
+          <span className="novel-cover-initials">
+            {titleInitials(novel.title)}
+          </span>
         </span>
       )}
     </span>

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   CircleAlert,
   LayoutGrid,
@@ -19,6 +20,7 @@ import {
 import { Link } from "react-router";
 
 import {
+  queryKeys,
   useLibraryQuery,
   type LibraryFilters,
   type LibrarySort,
@@ -105,6 +107,7 @@ export function LibraryPage() {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [addOpen, setAddOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
 
   const debouncedSearch = useDebouncedValue(search.trim(), 200);
 
@@ -151,6 +154,11 @@ export function LibraryPage() {
     setSource("");
     setStatus("");
   }, []);
+
+  const handleAdded = useCallback(() => {
+    clearFilters();
+    void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot });
+  }, [clearFilters, queryClient]);
 
   const handleItemKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLAnchorElement>) => {
@@ -453,7 +461,11 @@ export function LibraryPage() {
         </>
       )}
 
-      <AddNovelDialog open={addOpen} onOpenChange={setAddOpen} />
+      <AddNovelDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        onAdded={handleAdded}
+      />
     </div>
   );
 }

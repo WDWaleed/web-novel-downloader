@@ -92,6 +92,7 @@ class PreviewAndLibraryTests(LibraryApiTestBase):
         self.assertEqual(snapshot["chapter_count"], 3)
         self.assertEqual(snapshot["source"], "novelight")
         self.assertEqual(snapshot["title"], "Fixture Novel")
+        self.assertIsNone(snapshot["duplicate"])
         self.assertTrue(snapshot["capabilities"]["has_index"])
         self.assertEqual(self.factory.adapter.metadata_calls, 1)
         self.assertEqual(self.factory.adapter.index_calls, 1)
@@ -116,6 +117,18 @@ class PreviewAndLibraryTests(LibraryApiTestBase):
         self.assertTrue(
             self.context.files.novel_dir(novel["id"]).is_dir()
         )
+
+        again = api_request(
+            self.app,
+            "POST",
+            "/api/novels/preview",
+            json={"url": fixture_metadata().source_url},
+        )
+        self.assertEqual(again.status_code, 200, again.text)
+        duplicate_preview = again.json()["duplicate"]
+        self.assertEqual(duplicate_preview["id"], novel["id"])
+        self.assertEqual(duplicate_preview["title"], "Fixture Novel")
+        self.assertEqual(duplicate_preview["chapter_count"], 3)
 
         library = api_request(self.app, "GET", "/api/library")
         self.assertEqual(library.status_code, 200)
@@ -163,7 +176,62 @@ class PreviewAndLibraryTests(LibraryApiTestBase):
         )
         self.assertEqual(duplicate.status_code, 409)
         self.assertEqual(duplicate.json()["code"], "conflict")
+        self.assertEqual(
+            duplicate.json()["details"]["existing_novel_id"], novel["id"]
+        )
+        self.assertEqual(
+            duplicate.json()["details"]["existing_title"], "Fixture Novel"
+        )
         self.assertEqual(self.factory.adapter.chapter_calls, 0)
+
+    def test_add_applies_custom_title_and_slug(self) -> None:
+        preview = api_request(
+            self.app,
+            "POST",
+            "/api/novels/preview",
+            json={"url": fixture_metadata().source_url},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+
+        added = api_request(
+            self.app,
+            "POST",
+            "/api/novels",
+            json={
+                "preview_token": preview.json()["preview_token"],
+                "title": "  Renamed Fixture  ",
+                "slug": "renamed-fixture",
+                "auto_update": False,
+            },
+        )
+        self.assertEqual(added.status_code, 201, added.text)
+        novel = added.json()
+        self.assertEqual(novel["title"], "Renamed Fixture")
+        self.assertEqual(novel["slug"], "renamed-fixture")
+        self.assertFalse(novel["auto_update"])
+        self.assertEqual(self.factory.adapter.metadata_calls, 1)
+        self.assertEqual(self.factory.adapter.index_calls, 1)
+
+        invalid_slug = api_request(
+            self.app,
+            "POST",
+            "/api/novels",
+            json={
+                "url": fixture_metadata().source_url,
+                "slug": "Bad Slug!",
+            },
+        )
+        self.assertEqual(invalid_slug.status_code, 422)
+        self.assertEqual(invalid_slug.json()["code"], "validation_error")
+
+        blank_title = api_request(
+            self.app,
+            "POST",
+            "/api/novels",
+            json={"url": fixture_metadata().source_url, "title": "   "},
+        )
+        self.assertEqual(blank_title.status_code, 422)
+        self.assertEqual(blank_title.json()["code"], "validation_error")
 
     def test_add_from_url_and_library_filters(self) -> None:
         first = self.add_novel()

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from service.wndownloader_service.core.types import (
     NovelMetadata,
@@ -59,6 +60,15 @@ class PreviewRequest(ApiModel):
     source: str | None = Field(default=None, max_length=32)
 
 
+class DuplicateNovelOut(ApiModel):
+    """Compact reference to the library entry that already owns this source."""
+
+    id: str
+    title: str
+    author: str
+    chapter_count: int
+
+
 class NovelPreviewOut(ApiModel):
     preview_token: str
     expires_at: str
@@ -73,6 +83,7 @@ class NovelPreviewOut(ApiModel):
     slug: str
     chapter_count: int | None
     capabilities: CapabilitiesOut
+    duplicate: DuplicateNovelOut | None = None
 
     @classmethod
     def from_metadata(
@@ -83,6 +94,7 @@ class NovelPreviewOut(ApiModel):
         metadata: NovelMetadata,
         chapter_count: int | None,
         capabilities: SourceCapabilities,
+        duplicate: DuplicateNovelOut | None = None,
     ) -> NovelPreviewOut:
         return cls(
             preview_token=token,
@@ -98,6 +110,7 @@ class NovelPreviewOut(ApiModel):
             slug=metadata.slug,
             chapter_count=chapter_count,
             capabilities=CapabilitiesOut.from_capabilities(capabilities),
+            duplicate=duplicate,
         )
 
 
@@ -105,9 +118,33 @@ class AddNovelRequest(ApiModel):
     preview_token: str | None = Field(default=None, min_length=1, max_length=128)
     url: str | None = Field(default=None, min_length=1, max_length=4096)
     source: str | None = Field(default=None, max_length=32)
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    slug: str | None = Field(default=None, min_length=1, max_length=120)
     auto_update: bool = True
     auto_apply_updates: bool = False
     check_interval_minutes: int = Field(default=1440, ge=15, le=525600)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("title cannot be blank.")
+        return cleaned
+
+    @field_validator("slug")
+    @classmethod
+    def _clean_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", cleaned):
+            raise ValueError(
+                "slug must use lowercase letters, numbers, and single hyphens."
+            )
+        return cleaned
 
     @model_validator(mode="after")
     def _exactly_one_identity(self) -> AddNovelRequest:

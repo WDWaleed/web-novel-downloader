@@ -1,4 +1,4 @@
-import type { LibraryPage, Novel } from "../api/types";
+import type { LibraryPage, Novel, NovelPreview } from "../api/types";
 import type { ServiceStatusInfo, ServiceStatusState } from "../lib/service";
 
 export const SERVICE_ENDPOINT = "http://127.0.0.1:54321";
@@ -108,3 +108,33 @@ export function makeLibrary(
 }
 
 export const EMPTY_LIBRARY = makeLibrary([]);
+
+/** Build a complete preview response for add-flow tests. */
+export function makePreview(
+  overrides: Partial<NovelPreview> = {},
+): NovelPreview {
+  return {
+    preview_token: "preview-token",
+    expires_at: "2026-12-15T12:10:00Z",
+    source: "novelight",
+    source_novel_id: "42",
+    source_url: "https://novelight.net/novel/42",
+    title: "Fixture Novel",
+    author: "Fixture Author",
+    description: "A novel used by desktop tests.",
+    cover_url: null,
+    language: "en",
+    slug: "fixture-novel",
+    chapter_count: 3,
+    capabilities: {
+      has_index: true,
+      has_stable_ids: true,
+      supports_diff_update: true,
+      supports_build_only: true,
+      supports_list_only: true,
+      update_note: null,
+    },
+    duplicate: null,
+    ...overrides,
+  };
+}

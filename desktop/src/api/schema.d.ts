@@ -428,8 +428,12 @@ export interface components {
             check_interval_minutes: number;
             /** Preview Token */
             preview_token?: string | null;
+            /** Slug */
+            slug?: string | null;
             /** Source */
             source?: string | null;
+            /** Title */
+            title?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -531,6 +535,20 @@ export interface components {
             start: number;
             /** Volumes */
             volumes?: number[] | null;
+        };
+        /**
+         * DuplicateNovelOut
+         * @description Compact reference to the library entry that already owns this source.
+         */
+        DuplicateNovelOut: {
+            /** Author */
+            author: string;
+            /** Chapter Count */
+            chapter_count: number;
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** EventListOut */
         EventListOut: {
@@ -780,6 +798,7 @@ export interface components {
             cover_url: string | null;
             /** Description */
             description: string;
+            duplicate?: components["schemas"]["DuplicateNovelOut"] | null;
             /** Expires At */
             expires_at: string;
             /** Language */

@@ -226,7 +226,9 @@ export function previewNovel(
   });
 }
 
-export function addNovel(payload: AddNovelRequest): Promise<Novel> {
+export function addNovel(
+  payload: Partial<AddNovelRequest>,
+): Promise<Novel> {
   return apiFetch<Novel>("/api/novels", { method: "POST", body: payload });
 }
 
