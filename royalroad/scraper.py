@@ -52,6 +52,7 @@ from royalroad.fetcher import (
     RoyalRoadChallengeError,
     fetch_chapter_page,
     fetch_fiction_page,
+    get_active_browser_context,
     wait_between_chapter_requests,
 )
 from royalroad.parser import (
@@ -172,6 +173,7 @@ def _resolve_cover(
             cover_url=info.cover_url,
             dest_dir=args.output_dir,
             force=bool(getattr(args, "force", False)),
+            browser_context=get_active_browser_context(),
         )
     except Exception as exc:
         logger.warning("Failed to download Royal Road cover image: %s", exc)

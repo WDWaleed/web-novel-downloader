@@ -60,6 +60,11 @@ def _get_context() -> BrowserContext:
     return _context
 
 
+def get_active_context() -> Optional[BrowserContext]:
+    """Return the persistent Fenrir Realm browser context, if one is open."""
+    return _context
+
+
 def resolve_pacing(
     fast_mode: bool = False,
     delay: Optional[float] = None,

@@ -169,6 +169,30 @@ def fetch_json(
     return resp.json()
 
 
+def _fetch_cover_with_browser_context(
+    cover_url: str,
+    browser_context: Any,
+    timeout: int,
+) -> Optional[tuple[bytes, str]]:
+    """Fetch cover bytes through an active Playwright browser context.
+
+    Returns ``(body, content_type)`` on success. HTML challenge responses and
+    empty bodies are rejected so they cannot become the saved cover.
+    """
+    if browser_context is None:
+        return None
+
+    response = browser_context.request.get(cover_url, timeout=timeout * 1000)
+    if not response.ok:
+        return None
+
+    body = response.body()
+    content_type = response.headers.get("content-type", "").lower()
+    if not body or "text/html" in content_type:
+        return None
+    return body, content_type
+
+
 def download_cover_image(
     cover_url: str,
     dest_dir: str,
@@ -177,13 +201,15 @@ def download_cover_image(
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
     force: bool = False,
+    browser_context: Any = None,
 ) -> Optional[str]:
     """
     Download novel cover image and save it into dest_dir (e.g. output/<slug>/cover.jpg).
 
     Checks existing cached cover files in dest_dir first.
-    Fetches using requests with retry logic, falling back to Playwright persistent
-    browser context if available and requests encounters 403 / Cloudflare blocks.
+    Fetches using requests with retry logic. Only when requests is blocked by a
+    403 or an HTML challenge response does it retry through the optional
+    Playwright ``browser_context`` supplied by the active source adapter.
 
     Args:
         cover_url: Remote cover image URL.
@@ -193,6 +219,9 @@ def download_cover_image(
         max_retries: Maximum retry attempts for transient errors.
         retry_backoff: Exponential backoff factor.
         force: If True, re-download and overwrite existing cover file.
+        browser_context: Optional active Playwright browser context from the
+            calling source adapter. Shared code never imports a source-private
+            context module.
 
     Returns:
         Path to the saved cover image file, or None if download failed.
@@ -236,6 +265,7 @@ def download_cover_image(
 
     content_bytes: Optional[bytes] = None
     content_type: str = ""
+    needs_browser_fallback = False
 
     for attempt in range(1, max_retries + 1):
         try:
@@ -253,6 +283,7 @@ def download_cover_image(
                         "Cover URL %s returned HTML content instead of an image.",
                         cover_url,
                     )
+                    needs_browser_fallback = True
                     break
                 content_bytes = resp.content
                 content_type = ct
@@ -266,11 +297,11 @@ def download_cover_image(
                     wait_time,
                 )
                 time.sleep(wait_time)
-            elif resp.status_code in (401, 403):
+            elif resp.status_code == 403:
                 logger.debug(
-                    "HTTP %s fetching cover with requests. Will attempt browser fallback.",
-                    resp.status_code,
+                    "HTTP 403 fetching cover with requests. Will attempt browser fallback."
                 )
+                needs_browser_fallback = True
                 break
             else:
                 logger.warning("HTTP %s when fetching cover image: %s", resp.status_code, cover_url)
@@ -292,23 +323,23 @@ def download_cover_image(
             logger.debug("Unexpected error fetching cover %s: %s", cover_url, exc)
             break
 
-    # If requests was blocked or returned no content, try Playwright persistent browser context
-    if not content_bytes:
+    # Only a 403 or a 200 HTML challenge response justifies the browser path.
+    if not content_bytes and needs_browser_fallback and browser_context is not None:
         try:
-            from fenrirealm.fetcher import _context
-            if _context is not None:
-                logger.debug("Attempting to fetch cover image via persistent browser session...")
-                playwright_resp = _context.request.get(cover_url, timeout=timeout * 1000)
-                if playwright_resp.ok:
-                    body = playwright_resp.body()
-                    ct = playwright_resp.headers.get("content-type", "").lower()
-                    if body and "text/html" not in ct:
-                        content_bytes = body
-                        content_type = ct
-                        logger.debug(
-                            "Successfully fetched cover image via browser session (%d bytes).",
-                            len(body),
-                        )
+            logger.debug(
+                "Attempting to fetch cover image via the active source browser session..."
+            )
+            fetched = _fetch_cover_with_browser_context(
+                cover_url,
+                browser_context,
+                timeout,
+            )
+            if fetched:
+                content_bytes, content_type = fetched
+                logger.debug(
+                    "Successfully fetched cover image via browser session (%d bytes).",
+                    len(content_bytes),
+                )
         except Exception as exc:
             logger.debug("Browser context fallback for cover image failed: %s", exc)
 

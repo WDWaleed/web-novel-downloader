@@ -48,7 +48,12 @@ from fenrirealm.config import (
     SERIES_SLUG,
     EPUB_FILENAME,
 )
-from fenrirealm.fetcher import close_browser, fetch_chapter_html, resolve_pacing
+from fenrirealm.fetcher import (
+    close_browser,
+    fetch_chapter_html,
+    get_active_context,
+    resolve_pacing,
+)
 from fenrirealm.parser import parse_fenrirealm_chapter, is_end_of_series
 from fetcher import download_cover_image, sleep_with_jitter  # reuse existing rate-limiter
 from manifest import ManifestStore
@@ -270,6 +275,7 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                     cover_url=cover_url,
                     dest_dir=args.output_dir,
                     force=force,
+                    browser_context=get_active_context(),
                 )
             except Exception as exc:
                 logger.warning("Failed to download cover image: %s", exc)

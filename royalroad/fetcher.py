@@ -120,6 +120,11 @@ def _get_browser_context(headless: bool) -> Any:
     return _browser_context
 
 
+def get_active_browser_context() -> Any:
+    """Return the persistent Royal Road browser context, if one is open."""
+    return _browser_context
+
+
 def close_royalroad_browser() -> None:
     """Tear down the persistent Royal Road browser context, if any."""
     global _playwright, _browser_context, _browser_is_headless

@@ -227,7 +227,7 @@ class TestFetcher(unittest.TestCase):
         )
         self.assertIsNone(cover_path)
 
-    def test_download_cover_image_browser_fallback(self):
+    def test_download_cover_image_403_uses_supplied_browser_context(self):
         mock_session = MagicMock()
         mock_resp = MagicMock()
         mock_resp.status_code = 403
@@ -240,16 +240,79 @@ class TestFetcher(unittest.TestCase):
         mock_playwright_resp.headers = {"content-type": "image/jpeg"}
         mock_browser_ctx.request.get.return_value = mock_playwright_resp
 
-        with patch("fenrirealm.fetcher._context", mock_browser_ctx):
-            cover_path = download_cover_image(
-                "https://fenrirealm.com/media/covers/cf-protected.jpg",
-                dest_dir=self.test_dir,
-                session=mock_session,
-            )
-            self.assertIsNotNone(cover_path)
-            self.assertTrue(os.path.exists(cover_path))
-            with open(cover_path, "rb") as f:
-                self.assertEqual(f.read(), b"browser-downloaded-bytes")
+        cover_path = download_cover_image(
+            "https://www.royalroadcdn.com/public/covers-large/cf-protected.jpg",
+            dest_dir=self.test_dir,
+            session=mock_session,
+            browser_context=mock_browser_ctx,
+        )
+        self.assertIsNotNone(cover_path)
+        self.assertTrue(os.path.exists(cover_path))
+        with open(cover_path, "rb") as f:
+            self.assertEqual(f.read(), b"browser-downloaded-bytes")
+        mock_browser_ctx.request.get.assert_called_once()
+
+    def test_download_cover_image_html_challenge_uses_browser_context(self):
+        mock_session = MagicMock()
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b"<html><title>Just a moment...</title></html>"
+        mock_resp.headers = {"Content-Type": "text/html; charset=utf-8"}
+        mock_session.get.return_value = mock_resp
+
+        mock_browser_ctx = MagicMock()
+        mock_playwright_resp = MagicMock()
+        mock_playwright_resp.ok = True
+        mock_playwright_resp.body.return_value = b"challenge-bypassed-cover"
+        mock_playwright_resp.headers = {"content-type": "image/png"}
+        mock_browser_ctx.request.get.return_value = mock_playwright_resp
+
+        cover_path = download_cover_image(
+            "https://example.com/cover.jpg",
+            dest_dir=self.test_dir,
+            session=mock_session,
+            browser_context=mock_browser_ctx,
+        )
+
+        self.assertEqual(
+            cover_path, os.path.join(self.test_dir, "cover.png")
+        )
+        with open(cover_path, "rb") as f:
+            self.assertEqual(f.read(), b"challenge-bypassed-cover")
+
+    def test_download_cover_image_no_context_skips_browser_fallback(self):
+        mock_session = MagicMock()
+        mock_resp = MagicMock()
+        mock_resp.status_code = 403
+        mock_session.get.return_value = mock_resp
+
+        cover_path = download_cover_image(
+            "https://example.com/cover.jpg",
+            dest_dir=self.test_dir,
+            session=mock_session,
+        )
+
+        self.assertIsNone(cover_path)
+        self.assertFalse(
+            os.path.exists(os.path.join(self.test_dir, "cover.jpg"))
+        )
+
+    def test_download_cover_image_non_403_does_not_use_browser_context(self):
+        mock_session = MagicMock()
+        mock_resp = MagicMock()
+        mock_resp.status_code = 404
+        mock_session.get.return_value = mock_resp
+
+        mock_browser_ctx = MagicMock()
+        cover_path = download_cover_image(
+            "https://example.com/cover.jpg",
+            dest_dir=self.test_dir,
+            session=mock_session,
+            browser_context=mock_browser_ctx,
+        )
+
+        self.assertIsNone(cover_path)
+        mock_browser_ctx.request.get.assert_not_called()
 
 
 if __name__ == "__main__":

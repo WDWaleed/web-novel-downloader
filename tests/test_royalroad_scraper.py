@@ -640,6 +640,31 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
         self.assertEqual(mock_cover.call_args.kwargs["cover_url"], self.COVER_URL)
         mock_build.assert_not_called()
 
+    def test_cover_download_uses_active_royalroad_browser_context(self):
+        context = MagicMock()
+        args = self._args(max_chapters=1)
+
+        with patch(
+            "royalroad.scraper.get_active_browser_context",
+            return_value=context,
+        ):
+            _, _, _, mock_cover, _ = self._run(args)
+
+        self.assertIs(
+            mock_cover.call_args.kwargs["browser_context"], context
+        )
+
+    def test_cover_download_has_no_browser_context_by_default(self):
+        args = self._args(max_chapters=1)
+
+        with patch(
+            "royalroad.scraper.get_active_browser_context",
+            return_value=None,
+        ):
+            _, _, _, mock_cover, _ = self._run(args)
+
+        self.assertIsNone(mock_cover.call_args.kwargs["browser_context"])
+
     def test_scrape_forwards_browser_fallback_flags_to_fetches(self):
         args = self._args(max_chapters=1, rr_fallback=True, rr_headless=True)
 
