@@ -1,24 +1,76 @@
-"""Minimal FastAPI application factory for the desktop service.
+"""FastAPI application factory for the local desktop service.
 
-M4.1 exposes health only. Auth, CORS, jobs, and library routes arrive in M5.
+M5.3 adds bearer authentication, the CORS allowlist, request IDs, error
+envelopes, and graceful shutdown. Library/job routes arrive in M5.4 and M5.5.
 """
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+
+from service.wndownloader_service.api.errors import register_error_handlers
+from service.wndownloader_service.api.middleware import RequestContextMiddleware
 from service.wndownloader_service.config import ServiceConfig
+from service.wndownloader_service.context import AppContext
+from service.wndownloader_service.db import Database
+
+CORS_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
+CORS_HEADERS = ["Authorization", "Content-Type", "X-Request-ID", "Range"]
+CORS_EXPOSE = ["X-Request-ID", "Content-Range", "Accept-Ranges"]
 
 
-def create_app(config: ServiceConfig | None = None) -> FastAPI:
-    """Create the FastAPI app without touching the network or browser."""
+def create_app(
+    config: ServiceConfig | None = None,
+    *,
+    database: Database | None = None,
+    token: str | None = None,
+    start_background: bool = True,
+) -> FastAPI:
+    """Create the app without downloading, opening a browser, or blocking."""
     settings = config or ServiceConfig.from_env()
+    context = AppContext.create(settings, database)
+    bearer_token = settings.api_token if token is None else token
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        context.initialize()
+        application.state.started = True
+        try:
+            yield
+        finally:
+            application.state.stopping = True
+            context.close()
+            application.state.started = False
+
     app = FastAPI(
         title="WNDownloader Service",
         version=settings.version,
         description="Local loopback service for the WNDownloader desktop app.",
+        lifespan=lifespan,
     )
     app.state.config = settings
+    app.state.context = context
+    app.state.api_token = bearer_token
+    app.state.start_background = start_background
+    app.state.shutdown_event = threading.Event()
+    app.state.started = False
+    app.state.stopping = False
+
+    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_credentials=False,
+        allow_methods=CORS_METHODS,
+        allow_headers=CORS_HEADERS,
+        expose_headers=CORS_EXPOSE,
+    )
+    register_error_handlers(app)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -27,5 +79,13 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
             "service": "wndownloader",
             "version": settings.version,
         }
+
+    @app.post("/api/system/shutdown", status_code=202)
+    def shutdown(request: Request) -> dict[str, str]:
+        request.app.state.shutdown_event.set()
+        server = getattr(request.app.state, "server", None)
+        if server is not None:
+            server.should_exit = True
+        return {"status": "shutting_down"}
 
     return app

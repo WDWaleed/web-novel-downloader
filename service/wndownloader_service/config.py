@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import platformdirs
@@ -22,8 +22,12 @@ DATA_DIR_ENV = "WNDOWNLOADER_DATA_DIR"
 LOG_DIR_ENV = "WNDOWNLOADER_LOG_DIR"
 HOST_ENV = "WNDOWNLOADER_SERVICE_HOST"
 PORT_ENV = "WNDOWNLOADER_SERVICE_PORT"
+TOKEN_ENV = "WNDOWNLOADER_API_TOKEN"
+DEV_ENV = "WNDOWNLOADER_DEV"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 0
+TAURI_ORIGINS = ("tauri://localhost", "http://tauri.localhost")
+DEV_ORIGIN = "http://localhost:1420"
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -52,6 +56,8 @@ class ServiceConfig:
     feature_flags: FeatureFlags
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
+    api_token: str | None = field(default=None, repr=False, compare=False)
+    dev_mode: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ServiceConfig:
@@ -76,7 +82,26 @@ class ServiceConfig:
             ),
             host=_env_str(values, HOST_ENV, DEFAULT_HOST),
             port=_env_port(values),
+            api_token=_env_token(values),
+            dev_mode=_env_bool(values, DEV_ENV, False),
         )
+
+    @property
+    def database_path(self) -> Path:
+        """Return the SQLite library path below the data root."""
+        return self.data_dir / "library.db"
+
+    @property
+    def library_root(self) -> Path:
+        """Return the mutable library root containing ``novels/``."""
+        return self.data_dir
+
+    @property
+    def cors_origins(self) -> tuple[str, ...]:
+        """Return the Tauri origins, plus Vite in explicit dev mode."""
+        if self.dev_mode:
+            return (*TAURI_ORIGINS, DEV_ORIGIN)
+        return TAURI_ORIGINS
 
     def ensure_directories(self) -> None:
         """Create the mutable data and log roots if they are missing."""
@@ -129,6 +154,11 @@ def _resolve_dir(value: str | None, default: str | Path) -> Path:
 def _env_str(values: Mapping[str, str], name: str, default: str) -> str:
     raw = values.get(name)
     return raw.strip() if raw and raw.strip() else default
+
+
+def _env_token(values: Mapping[str, str]) -> str | None:
+    raw = values.get(TOKEN_ENV)
+    return raw.strip() if raw and raw.strip() else None
 
 
 def _env_port(values: Mapping[str, str]) -> int:
