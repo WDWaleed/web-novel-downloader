@@ -211,6 +211,7 @@ class LibraryOut(ApiModel):
     limit: int
     offset: int
     counts: dict[str, int]
+    sources: dict[str, int]
 
 
 class ChapterOut(ApiModel):

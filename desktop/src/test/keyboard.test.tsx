@@ -1,8 +1,19 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import { EMPTY_LIBRARY, SERVICE_ENDPOINT } from "./fixtures";
+import { server } from "./msw";
 import { renderApp } from "./render-app";
+
+beforeEach(() => {
+  server.use(
+    http.get(`${SERVICE_ENDPOINT}/api/library`, () =>
+      HttpResponse.json(EMPTY_LIBRARY),
+    ),
+  );
+});
 
 describe("keyboard navigation", () => {
   it("tabs to the primary navigation and activates a route with Enter", async () => {

@@ -22,10 +22,17 @@ import type {
 } from "./types";
 
 export type LibrarySort = "updated" | "created" | "title" | "checked";
+export type LibrarySource = "novelight" | "fenrirealm" | "royalroad";
+export type LibraryStatus =
+  | "unknown"
+  | "up_to_date"
+  | "updates_available"
+  | "check_failed";
 
 export interface LibraryFilters {
   q?: string;
-  status?: string;
+  source?: LibrarySource;
+  status?: LibraryStatus;
   sort?: LibrarySort;
   limit?: number;
   offset?: number;
@@ -69,6 +76,8 @@ export const queryKeys = {
   jobRoot: (jobId: string) => [...ROOT, "job", jobId] as const,
   job: (jobId: string, filters: JobDetailFilters = {}) =>
     [...queryKeys.jobRoot(jobId), filters] as const,
+  cover: (novelId: string, version: string | null) =>
+    [...ROOT, "cover", novelId, version] as const,
   settings: [...ROOT, "settings"] as const,
   paths: [...ROOT, "paths"] as const,
   health: [...ROOT, "health"] as const,
@@ -115,6 +124,7 @@ export function getLibrary(
   return apiFetch<LibraryPage>(
     `/api/library${queryString({
       q: filters.q,
+      source: filters.source,
       status: filters.status,
       sort: filters.sort,
       limit: filters.limit,
@@ -309,6 +319,7 @@ export function useLibraryQuery(filters: LibraryFilters = {}) {
   return useQuery({
     queryKey: queryKeys.library(filters),
     queryFn: ({ signal }) => getLibrary(filters, signal),
+    placeholderData: (previous) => previous,
   });
 }
 

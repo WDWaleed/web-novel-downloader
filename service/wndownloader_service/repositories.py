@@ -28,6 +28,7 @@ from service.wndownloader_service.models import (
 )
 
 NOVEL_STATUSES = ("unknown", "up_to_date", "updates_available", "check_failed")
+NOVEL_SOURCES = ("novelight", "fenrirealm", "royalroad")
 CHAPTER_STATES = (
     "pending",
     "queued",
@@ -187,6 +188,7 @@ class NovelRepository:
         self,
         *,
         query: str | None = None,
+        source: str | None = None,
         status: str | None = None,
         sort: str = "updated",
         limit: int = 50,
@@ -203,6 +205,9 @@ class NovelRepository:
                 "OR slug LIKE ? ESCAPE '\\')"
             )
             parameters.extend([pattern, pattern, pattern])
+        if source:
+            clauses.append("source = ?")
+            parameters.append(source)
         if status:
             clauses.append("status = ?")
             parameters.append(status)
@@ -227,6 +232,16 @@ class NovelRepository:
             ).fetchall()
         for row in rows:
             counts[str(row["status"])] = int(row["total"])
+        return counts
+
+    def counts_by_source(self) -> dict[str, int]:
+        counts = {source: 0 for source in NOVEL_SOURCES}
+        with self._read() as connection:
+            rows = connection.execute(
+                "SELECT source, COUNT(*) AS total FROM novels GROUP BY source"
+            ).fetchall()
+        for row in rows:
+            counts[str(row["source"])] = int(row["total"])
         return counts
 
     def update(self, novel_id: str, **fields: Any) -> NovelRow | None:

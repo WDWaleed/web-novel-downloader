@@ -1,9 +1,13 @@
+import type { LibraryPage, Novel } from "../api/types";
 import type { ServiceStatusInfo, ServiceStatusState } from "../lib/service";
+
+export const SERVICE_ENDPOINT = "http://127.0.0.1:54321";
+export const SERVICE_TOKEN = "test-token";
 
 export const READY_STATUS: ServiceStatusInfo = {
   status: "ready",
   endpoint: {
-    baseUrl: "http://127.0.0.1:54321",
+    baseUrl: SERVICE_ENDPOINT,
     version: "2.0.0-alpha.2",
   },
   error: null,
@@ -32,3 +36,75 @@ export function failedService(message = "The Python service exited."): ServiceSt
     bridgeError: null,
   };
 }
+
+const STATUS_KEYS = [
+  "unknown",
+  "up_to_date",
+  "updates_available",
+  "check_failed",
+] as const;
+const SOURCE_KEYS = ["novelight", "fenrirealm", "royalroad"] as const;
+
+/** Build a complete API-shaped novel so tests only override what they assert. */
+export function makeNovel(overrides: Partial<Novel> = {}): Novel {
+  const id = overrides.id ?? "novel-1";
+  return {
+    id,
+    source: "novelight",
+    source_novel_id: "42",
+    source_url: "https://novelight.net/novel/42",
+    title: "Fixture Novel",
+    author: "Fixture Author",
+    description: "A novel used by desktop tests.",
+    language: "en",
+    slug: `fixture-${id}`,
+    cover_url: null,
+    cover_path: null,
+    status: "unknown",
+    auto_update: true,
+    auto_apply_updates: false,
+    check_interval_minutes: 1440,
+    last_checked_at: null,
+    next_check_at: null,
+    last_update_result: null,
+    chapter_count: 0,
+    counts: {},
+    epub_path: null,
+    epub_updated_at: null,
+    export_mode: "epub",
+    export_formats: "epub",
+    metadata: {},
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+/** Compose a library response with status and source counts from its items. */
+export function makeLibrary(
+  items: Novel[],
+  overrides: Partial<LibraryPage> = {},
+): LibraryPage {
+  const counts: Record<string, number> = Object.fromEntries(
+    STATUS_KEYS.map((key) => [key, 0]),
+  );
+  const sources: Record<string, number> = Object.fromEntries(
+    SOURCE_KEYS.map((key) => [key, 0]),
+  );
+  for (const item of items) {
+    counts[item.status] = (counts[item.status] ?? 0) + 1;
+    sources[item.source] = (sources[item.source] ?? 0) + 1;
+  }
+
+  return {
+    limit: 60,
+    offset: 0,
+    ...overrides,
+    items,
+    total: overrides.total ?? items.length,
+    counts: { ...counts, ...overrides.counts },
+    sources: { ...sources, ...overrides.sources },
+  };
+}
+
+export const EMPTY_LIBRARY = makeLibrary([]);

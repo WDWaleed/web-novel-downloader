@@ -50,20 +50,23 @@ describe("api client", () => {
           limit: 10,
           offset: 5,
           counts: {},
+          sources: {},
         });
       }),
     );
 
     await getLibrary({
       q: "dune messiah",
-      status: "reading",
+      source: "royalroad",
+      status: "updates_available",
       sort: "title",
       limit: 10,
       offset: 5,
     });
 
     expect(captured?.get("q")).toBe("dune messiah");
-    expect(captured?.get("status")).toBe("reading");
+    expect(captured?.get("source")).toBe("royalroad");
+    expect(captured?.get("status")).toBe("updates_available");
     expect(captured?.get("sort")).toBe("title");
     expect(captured?.get("limit")).toBe("10");
     expect(captured?.get("offset")).toBe("5");

@@ -122,6 +122,7 @@ class PreviewAndLibraryTests(LibraryApiTestBase):
         body = library.json()
         self.assertEqual(body["total"], 1)
         self.assertEqual(body["counts"]["unknown"], 1)
+        self.assertEqual(body["sources"]["novelight"], 1)
         self.assertEqual(body["items"][0]["id"], novel["id"])
         self.assertEqual(body["items"][0]["chapter_count"], 3)
 
@@ -198,10 +199,36 @@ class PreviewAndLibraryTests(LibraryApiTestBase):
         self.assertEqual(by_status.json()["total"], 1)
         self.assertEqual(by_status.json()["items"][0]["id"], first["id"])
 
+        by_source = api_request(
+            self.app,
+            "GET",
+            "/api/library",
+            params={"source": "novelight"},
+        )
+        self.assertEqual(by_source.json()["total"], 2)
+        self.assertEqual(by_source.json()["sources"]["novelight"], 2)
+        self.assertEqual(by_source.json()["sources"]["royalroad"], 0)
+
+        no_royalroad = api_request(
+            self.app,
+            "GET",
+            "/api/library",
+            params={"source": "royalroad"},
+        )
+        self.assertEqual(no_royalroad.json()["total"], 0)
+        self.assertEqual(no_royalroad.json()["items"], [])
+
         invalid_sort = api_request(
             self.app, "GET", "/api/library", params={"sort": "bogus"}
         )
         self.assertEqual(invalid_sort.status_code, 422)
+        invalid_source = api_request(
+            self.app,
+            "GET",
+            "/api/library",
+            params={"source": "bogus"},
+        )
+        self.assertEqual(invalid_source.status_code, 422)
 
     def test_preview_expiry_and_invalid_inputs(self) -> None:
         clock = [100.0]

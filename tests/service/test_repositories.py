@@ -136,6 +136,28 @@ class NovelRepositoryTests(RepositoryTestBase):
         self.assertEqual(counts["updates_available"], 1)
         self.assertEqual(counts["unknown"], 1)
 
+    def test_list_by_source_and_source_counts(self) -> None:
+        self.create_novel(source_novel_id="n1", title="Novelight One")
+        royal = self.create_novel(
+            source="royalroad",
+            source_novel_id="r1",
+            title="Royal One",
+            slug="royal-one",
+        )
+
+        items, total = self.novels.list_library(source="royalroad")
+        self.assertEqual(total, 1)
+        self.assertEqual(items[0].id, royal.id)
+
+        no_match, no_match_total = self.novels.list_library(source="fenrirealm")
+        self.assertEqual(no_match_total, 0)
+        self.assertEqual(no_match, [])
+
+        counts = self.novels.counts_by_source()
+        self.assertEqual(counts["novelight"], 1)
+        self.assertEqual(counts["royalroad"], 1)
+        self.assertEqual(counts["fenrirealm"], 0)
+
     def test_update_allowlist_and_delete(self) -> None:
         novel = self.create_novel()
 

@@ -61,14 +61,23 @@ EPUB_MEDIA_TYPE = "application/epub+zip"
 def list_library(
     context: ContextDep,
     q: Annotated[str | None, Query(max_length=200)] = None,
+    source: Annotated[
+        str | None,
+        Query(pattern="^(novelight|fenrirealm|royalroad)$"),
+    ] = None,
     status: Annotated[str | None, Query(max_length=32)] = None,
     sort: Annotated[str, Query(pattern="^(updated|created|title|checked)$")] = "updated",
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> LibraryOut:
-    """Return one paged, filtered library slice with status counts."""
+    """Return one paged, filtered library slice with status/source counts."""
     rows, total = context.novels.list_library(
-        query=q, status=status, sort=sort, limit=limit, offset=offset
+        query=q,
+        source=source,
+        status=status,
+        sort=sort,
+        limit=limit,
+        offset=offset,
     )
     counts = context.chapters.counts_for_novels(row.id for row in rows)
     return LibraryOut(
@@ -80,6 +89,7 @@ def list_library(
         limit=limit,
         offset=offset,
         counts=context.novels.counts_by_status(),
+        sources=context.novels.counts_by_source(),
     )
 
 

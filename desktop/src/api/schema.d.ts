@@ -105,7 +105,7 @@ export interface paths {
         };
         /**
          * List Library
-         * @description Return one paged, filtered library slice with status counts.
+         * @description Return one paged, filtered library slice with status/source counts.
          */
         get: operations["list_library_api_library_get"];
         put?: never;
@@ -683,6 +683,10 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /** Sources */
+            sources: {
+                [key: string]: number;
+            };
             /** Total */
             total: number;
         };
@@ -1017,6 +1021,7 @@ export interface operations {
                 offset?: number;
                 q?: string | null;
                 sort?: string;
+                source?: string | null;
                 status?: string | null;
             };
             header?: never;
