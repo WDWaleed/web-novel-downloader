@@ -10,6 +10,7 @@ export type ChapterPage = Schemas["ChapterListOut"];
 export type Job = Schemas["JobOut"];
 export type JobPage = Schemas["JobListOut"];
 export type JobDetail = Schemas["JobDetailOut"];
+export type JobEvent = Schemas["JobEventOut"];
 export type ServiceEvent = Schemas["EventOut"];
 export type EventPage = Schemas["EventListOut"];
 export type Paths = Schemas["PathsOut"];

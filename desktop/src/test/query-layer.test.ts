@@ -4,9 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiFetch } from "../api/client";
 import { invalidateForEvent, invalidationScopes } from "../api/events";
-import { queryKeys } from "../api/queries";
+import { getJobWithEvents, queryKeys } from "../api/queries";
 import { retryDelay, shouldRetry } from "../api/query-client";
 import type { ServiceEvent } from "../api/types";
+import { makeJob, makeJobDetail, makeJobEvent } from "./fixtures";
 import { server } from "./msw";
 
 const ENDPOINT = "http://127.0.0.1:54321";
@@ -150,5 +151,56 @@ describe("event-driven invalidation", () => {
 
   it("ignores unknown event types", () => {
     expect(invalidationScopes(event({ type: "mystery" }))).toEqual([]);
+  });
+});
+
+describe("job history pagination", () => {
+  it("follows after_id until a short page and concatenates events", async () => {
+    const job = makeJob({ id: "job-1", status: "running" });
+    const firstPage = Array.from({ length: 500 }, (_, index) =>
+      makeJobEvent({
+        id: index + 1,
+        message: "job_progress",
+        data: { sequence: index + 1, completed: index, total: 502 },
+      }),
+    );
+    const secondPage = [
+      makeJobEvent({
+        id: 501,
+        message: "job_progress",
+        data: { sequence: 501, completed: 500, total: 502 },
+      }),
+      makeJobEvent({
+        id: 502,
+        message: "job_completed",
+        data: { sequence: 502, saved: 500, cached: 2, failed: 0 },
+      }),
+    ];
+    const requests: URL[] = [];
+    server.use(
+      http.get(`${ENDPOINT}/api/jobs/job-1`, ({ request }) => {
+        const url = new URL(request.url);
+        requests.push(url);
+        const events =
+          url.searchParams.get("after_id") === "0" ? firstPage : secondPage;
+        return HttpResponse.json(makeJobDetail(job, events));
+      }),
+    );
+
+    const detail = await getJobWithEvents("job-1");
+
+    expect(requests).toHaveLength(2);
+    expect(requests.map((url) => url.searchParams.get("after_id"))).toEqual([
+      "0",
+      "500",
+    ]);
+    expect(requests.map((url) => url.searchParams.get("limit"))).toEqual([
+      "500",
+      "500",
+    ]);
+    expect(detail.events).toHaveLength(502);
+    expect(detail.events[0].id).toBe(1);
+    expect(detail.events[501].id).toBe(502);
+    expect(detail.id).toBe("job-1");
   });
 });

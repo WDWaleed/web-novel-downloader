@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ApiError, authorizedFetch, isAbortError } from "./client";
 import { getEvents, queryKeys } from "./queries";
@@ -476,24 +476,51 @@ export class ServiceEventStream {
   }
 }
 
-export function useServiceEventStream(enabled = true): EventStreamSnapshot {
+export interface ServiceEventStreamOptions {
+  onEvent?: (event: ServiceEvent) => void;
+  fallbackAfter?: number;
+  pollIntervalMs?: number;
+  retryBaseMs?: number;
+  retryMaxMs?: number;
+}
+
+export function useServiceEventStream(
+  enabled = true,
+  options: ServiceEventStreamOptions = {},
+): EventStreamSnapshot {
   const queryClient = useQueryClient();
   const [snapshot, setSnapshot] =
     useState<EventStreamSnapshot>(INITIAL_SNAPSHOT);
+  const onEventRef = useRef(options.onEvent);
+  onEventRef.current = options.onEvent;
+  const { fallbackAfter, pollIntervalMs, retryBaseMs, retryMaxMs } = options;
 
   useEffect(() => {
     if (!enabled) {
       return;
     }
+    setSnapshot(INITIAL_SNAPSHOT);
     const stream = new ServiceEventStream({
+      fallbackAfter,
+      pollIntervalMs,
+      retryBaseMs,
+      retryMaxMs,
       onEvent: (event) => {
+        onEventRef.current?.(event);
         void invalidateForEvent(queryClient, event);
       },
       onSnapshot: setSnapshot,
     });
     stream.start();
     return () => stream.stop();
-  }, [enabled, queryClient]);
+  }, [
+    enabled,
+    queryClient,
+    fallbackAfter,
+    pollIntervalMs,
+    retryBaseMs,
+    retryMaxMs,
+  ]);
 
   return snapshot;
 }

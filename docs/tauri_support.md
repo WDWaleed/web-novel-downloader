@@ -1,12 +1,13 @@
 # WNDownloader desktop — development and support
 
-Status: **M7 library management UI**, on top of the `v2.0.0-alpha.2`
-library/API service. M6 adds the Tauri shell, supervised Python sidecar, React
-app shell, generated API client, and Windows integration. M7 adds the library
-screen, add-novel preview flow, novel detail and virtualized chapter list, and
-metadata/cover/update settings. M7 does not tag `v2.0.0-beta.1`; that tag
-remains scheduled for M8.6, after the library, job, and settings screens are
-complete.
+Status: **M8.1 activity and live job progress**, on top of the
+`v2.0.0-alpha.2` library/API service. M6 adds the Tauri shell, supervised
+Python sidecar, React app shell, generated API client, and Windows integration.
+M7 adds the library screen, add-novel preview flow, novel detail and virtualized
+chapter list, and metadata/cover/update settings. M8.1 adds the Activity screen
+with live job progress, per-chapter logs, polling fallback, and confirmed
+cancellation. M8.1 does not tag `v2.0.0-beta.1`; that tag remains scheduled for
+M8.6, after the library, job, and settings screens are complete.
 
 The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
 chapter files, covers, or EPUBs. It reads and mutates library state through the
@@ -234,6 +235,78 @@ for future support. Adding does not download chapters; duplicate merging and
 configurable library location are deferred to `v2.1+`; metadata/cover/CSS
 changes require Rebuild to update an existing EPUB.
 
+## Activity and live job progress
+
+The **Activity** screen shows job progress without opening a novel. It loads
+the newest 200 jobs and groups them into:
+
+- **Active** — running jobs, newest start first.
+- **Queued** — waiting jobs ordered by priority, then creation time, with a
+  `Queue #N` badge. The list resolves novel titles from the newest 200 updated
+  novels and falls back to `Novel <id>` for older records.
+- **Recent** — completed, partial, failed, and cancelled jobs, newest finish
+  first.
+
+Each job card shows its type (Download, Update check, Update, Rebuild EPUB, or
+Metadata refresh), status badge, linked novel, current step, percentage
+progress bar, chapter count, elapsed time, ETA, and outcome counts (`saved`,
+`cached`, `failed`) when available. Elapsed time ticks every second. While
+running, ETA estimates remaining time from the average completed-chapter rate
+once at least one chapter is done; a queued job shows `Waiting`, and a
+cancelling job shows `Stopping after current chapter`.
+
+### Live updates and fallback
+
+The Activity screen subscribes to the single app-level service event stream.
+While the sidecar is ready, the stream badge reports:
+
+- **Live updates** over SSE, resuming with `after_id` after connect/reconnect
+  and replaying the persisted service event log.
+- **Polling fallback** after three stream failures; polling requests
+  `/api/events?poll=true&after_id=...` with the last seen event ID.
+- **Connecting to event stream** while opening/replaying, and **Event stream
+  offline** if polling also fails.
+
+Incoming `job_started`, `job_progress`, chapter events, and `job_finished`
+frames patch the visible job card in place. The Activity screen does not rely
+on jobs-list invalidation for progress, and existing invalidation rules remain
+(`job_event` refreshes only that job detail, while queued/started/finished
+events refresh the jobs list). A running job's card moves to Recent after its
+terminal event, and terminal outcome counts come from the job's stored result
+when present.
+
+### Per-chapter log
+
+Choose **Show log** on a card to open its collapsible chapter log; only one log
+is expanded at a time. The screen loads the complete persisted event history
+from `GET /api/jobs/{id}` using `after_id` and 500-row pages until a short page,
+then merges and deduplicates those rows with live SSE frames by event sequence
+and timestamp. Rows show local `HH:MM:SS` time, a readable chapter or outcome
+message, and error styling for failed chapters or jobs. The log has loading,
+empty, and error-with-Retry states and keeps up to 2,000 live SSE entries.
+
+### Cancellation
+
+Running and queued cards show **Cancel** until cancellation is requested. The
+confirmation dialog calls `POST /api/jobs/{id}/cancel` only after the user
+confirms and explains:
+
+- a queued job is cancelled before it starts;
+- a running job stops cooperatively at the next chapter boundary, so the
+  current chapter may finish first; and
+- completed chapters already saved stay in the library (and an existing EPUB is
+  kept if a running update is cancelled).
+
+While the request is in flight the dialog blocks closing and shows
+`Cancelling…`; API errors stay in the dialog and can be retried by confirming
+again. After success, a running job is patched locally and marked
+**Cancelling** until its terminal `job_cancelled`/`job_finished` event arrives;
+queued cancellation moves directly to Recent as **Cancelled**. A status notice
+confirms what happened and reminds the user that saved chapters were kept.
+
+Activity lists the newest 200 jobs; older jobs remain available through the
+service API but are not shown in this screen.
+
 ## Sidecar lifecycle and handshake
 
 The supervisor generates a 32-byte hex token, sets
@@ -437,8 +510,8 @@ constant time and redacted from logs. Allowed browser origins are
 | PUT | `/api/novels/{id}/css` | Store a per-novel EPUB stylesheet override |
 | DELETE | `/api/novels/{id}/css` | Reset the stylesheet to the bundled default |
 | GET | `/api/jobs` | List jobs, newest first, with status/novel filters |
-| GET | `/api/jobs/{id}` | Job detail plus persisted per-job events |
-| POST | `/api/jobs/{id}/cancel` | Cancel a queued job or request cooperative cancel |
+| GET | `/api/jobs/{id}` | Job detail plus paginated persisted events (`after_id`, `limit`) |
+| POST | `/api/jobs/{id}/cancel` | Cancel a queued job immediately or request cooperative cancel |
 | GET | `/api/events` | SSE service events (`after_id` resumes) |
 | GET | `/api/events?poll=true` | JSON event batch and `last_id` |
 | GET | `/api/events?once=true` | One SSE pass for tests/debugging |
@@ -504,7 +577,12 @@ window. `poll=true` is the fallback for clients that cannot hold a stream, and
 the M6 client switches to polling after three SSE failures. Service event types
 are `job_queued`, `job_started`, `job_finished`, `job_event`, and
 `library_changed`. The client invalidates library, novel, chapter, and job
-queries from these events.
+queries from these events. Job detail embeds persisted events; `after_id` and
+`limit` (maximum 500) page through long logs, and Activity merges those pages
+with live SSE frames. Cancelling a queued job finishes it immediately as
+`cancelled`; cancelling a running job sets `cancel_requested` and is observed
+only at chapter boundaries, emitting `job_cancelled` and `job_finished`.
+Completed chapters stay saved, and cancelled updates retain any previous EPUB.
 
 Scheduled checks fetch metadata and the remote index only; they never fetch a
 chapter page and never depend on a local manifest. Fenrir Realm's rendered-grid
@@ -576,10 +654,17 @@ with test stabilization in `3aa4f83`; the four rendered Fenrir captures are all
 Ongoing, the loaded-empty fixture is synthesized, and unobserved
 pagination/lazy-loading is tracked as FF-08.
 
+M8.1 gate evidence (2026-12-18): 81 desktop tests across 14 files,
+`tsc --noEmit`, and the Vite production build pass. Coverage includes a fake
+100-chapter SSE job that updates progress, metrics, and cached chapters, then
+cancels at a chapter boundary and moves to Recent, plus history pagination,
+log deduplication, polling fallback, queued cancellation, and cancel-error
+coverage.
+
 ## Release status
 
 - `v2.0.0-alpha.2` remains the latest tag and describes the service/API layer.
-- M6 and M7 are committed without a tag. `v2.0.0-beta.1` is reserved for M8.6,
-  after the feature-complete desktop UI.
+- M6, M7, and M8.1 are committed without a tag. `v2.0.0-beta.1` is reserved for
+  M8.6, after the feature-complete desktop UI.
 - Packaging, the bundled service executable, installer validation, and updater
   signing remain M9–M10 work. Until then, `tauri dev` is the supported path.

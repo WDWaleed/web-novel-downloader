@@ -8,6 +8,7 @@ import {
   SERVICE_ENDPOINT,
   TEST_PATHS,
   makeChapterPage,
+  makeJobPage,
   makeNovel,
 } from "./fixtures";
 import { server } from "./msw";
@@ -17,6 +18,9 @@ beforeEach(() => {
   server.use(
     http.get(`${SERVICE_ENDPOINT}/api/library`, () =>
       HttpResponse.json(EMPTY_LIBRARY),
+    ),
+    http.get(`${SERVICE_ENDPOINT}/api/jobs`, () =>
+      HttpResponse.json(makeJobPage([])),
     ),
   );
 });
@@ -35,13 +39,13 @@ describe("app shell", () => {
     ["/activity", "Activity", "No activity yet"],
     ["/settings", "Settings", "More settings soon"],
     ["/missing", "Not found", "Page not found"],
-  ])("renders %s", (route, title, content) => {
+  ])("renders %s", async (route, title, content) => {
     renderApp({ route });
 
     expect(
       screen.getByRole("heading", { level: 1, name: title }),
     ).toBeInTheDocument();
-    expect(screen.getByText(content)).toBeInTheDocument();
+    expect(await screen.findByText(content)).toBeInTheDocument();
   });
 
   it("renders the novel detail route", async () => {

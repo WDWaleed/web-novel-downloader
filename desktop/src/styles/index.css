@@ -543,7 +543,8 @@ body {
 /* Buttons ---------------------------------------------------------------- */
 
 .button-primary,
-.button-secondary {
+.button-secondary,
+.button-danger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -585,14 +586,27 @@ body {
   background: var(--surface-hover);
 }
 
+.button-danger {
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
 .button-primary:disabled,
-.button-secondary:disabled {
+.button-secondary:disabled,
+.button-danger:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
 
 .button-primary svg,
-.button-secondary svg {
+.button-secondary svg,
+.button-danger svg {
   width: 1rem;
   height: 1rem;
 }
@@ -2319,6 +2333,413 @@ kbd {
   fill: var(--surface-raised);
 }
 
+/* Activity --------------------------------------------------------------- */
+
+.activity-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.activity-stream-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+}
+
+.activity-stream-copy {
+  min-width: 0;
+  max-width: 44rem;
+}
+
+.activity-stream-copy .panel-title {
+  margin-bottom: 0.35rem;
+}
+
+.activity-stream-status {
+  display: grid;
+  justify-items: end;
+  gap: 0.4rem;
+  text-align: right;
+}
+
+.activity-stream-status .badge {
+  padding: 0.34rem 0.62rem;
+  font-size: 0.72rem;
+}
+
+.activity-stream-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--faint);
+}
+
+.activity-stream-detail {
+  max-width: 19rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.activity-notice {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.activity-notice--success {
+  border-color: color-mix(in srgb, var(--success) 36%, var(--border));
+  background: color-mix(in srgb, var(--success) 9%, var(--surface));
+}
+
+.activity-notice--danger {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
+  background: var(--danger-soft);
+}
+
+.activity-sections {
+  display: grid;
+  gap: 1rem;
+}
+
+.activity-section {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.activity-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.activity-section-heading .panel-title {
+  margin: 0.12rem 0 0;
+}
+
+.activity-section-empty {
+  margin: 0;
+  padding: 0.2rem 0 0.1rem;
+  color: var(--faint);
+  font-size: 0.82rem;
+}
+
+.activity-job-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-job {
+  min-width: 0;
+}
+
+.activity-job-card {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.95rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--surface-raised) 74%, transparent);
+}
+
+.activity-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.activity-job-heading {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.activity-job-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.activity-job-badges .badge svg {
+  width: 0.72rem;
+  height: 0.72rem;
+}
+
+.activity-job-title {
+  margin: 0;
+  font-family: var(--app-font-display);
+  font-size: 1rem;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.activity-job-title a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.activity-job-title a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.activity-job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.activity-job-actions .button-secondary {
+  min-height: 2rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.74rem;
+}
+
+.activity-job-actions .button-secondary svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.activity-chevron {
+  transition: transform 140ms ease;
+}
+
+.activity-chevron--open {
+  transform: rotate(180deg);
+}
+
+.activity-job-step {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.activity-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.activity-progress {
+  position: relative;
+  flex: 1;
+  height: 0.5rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, var(--surface));
+}
+
+.activity-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  transition: width 180ms ease;
+}
+
+.activity-progress-fill--danger {
+  background: linear-gradient(
+    90deg,
+    var(--danger),
+    color-mix(in srgb, var(--danger) 68%, var(--warning))
+  );
+}
+
+.activity-progress-value {
+  min-width: 2.7rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.activity-job-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  margin: 0;
+}
+
+.activity-job-stats > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.activity-job-stats dt {
+  color: var(--faint);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.activity-job-stats dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-log {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 0.15rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.activity-log-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.activity-log-title {
+  margin: 0;
+  font-family: var(--app-font-display);
+  font-size: 0.86rem;
+  letter-spacing: -0.01em;
+}
+
+.activity-log-copy {
+  margin: 0.2rem 0 0;
+  color: var(--faint);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.activity-log-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.activity-log-loading svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.activity-log-empty {
+  margin: 0;
+  color: var(--faint);
+  font-size: 0.78rem;
+}
+
+.activity-log-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--border));
+  border-radius: 0.6rem;
+  background: var(--danger-soft);
+}
+
+.activity-log-error p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.activity-log-error .button-secondary {
+  min-height: 1.9rem;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.72rem;
+}
+
+.activity-log-list {
+  display: grid;
+  gap: 0.25rem;
+  max-height: 22rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.activity-log-entry {
+  display: grid;
+  grid-template-columns: 5.25rem minmax(0, 1fr);
+  gap: 0.55rem;
+  align-items: baseline;
+  padding: 0.3rem 0.45rem;
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.activity-log-entry--error {
+  background: var(--danger-soft);
+}
+
+.activity-log-time {
+  color: var(--faint);
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-log-message {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.activity-log-entry--error .activity-log-message {
+  color: var(--danger);
+}
+
+.cancel-keep-note {
+  display: grid;
+  gap: 0.2rem;
+  margin-top: 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, var(--border));
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface-raised));
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.cancel-keep-note strong {
+  color: var(--text);
+}
+
+.cancel-keep-note span {
+  color: var(--muted);
+}
+
+.cancel-dialog .add-error {
+  margin-top: 0.85rem;
+}
+
 /* Motion ----------------------------------------------------------------- */
 
 @keyframes pulse {
@@ -2422,6 +2843,15 @@ kbd {
   .topbar-description,
   .status-pill {
     display: none;
+  }
+
+  .activity-stream-status {
+    justify-items: start;
+    text-align: left;
+  }
+
+  .activity-log-entry {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
   }
 
   .empty-state {

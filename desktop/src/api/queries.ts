@@ -11,6 +11,7 @@ import type {
   Health,
   Job,
   JobDetail,
+  JobEvent,
   JobPage,
   LibraryPage,
   Novel,
@@ -79,6 +80,7 @@ export const queryKeys = {
   jobRoot: (jobId: string) => [...ROOT, "job", jobId] as const,
   job: (jobId: string, filters: JobDetailFilters = {}) =>
     [...queryKeys.jobRoot(jobId), filters] as const,
+  jobHistory: (jobId: string) => [...ROOT, "job-history", jobId] as const,
   cover: (novelId: string, version: string | null) =>
     [...ROOT, "cover", novelId, version] as const,
   settings: [...ROOT, "settings"] as const,
@@ -226,6 +228,44 @@ export function getJob(
     })}`,
     { signal },
   );
+}
+
+/**
+ * Load one job with its complete persisted event log.
+ *
+ * The service caps each page at 500 rows, so long jobs are followed with
+ * `after_id` until a short page arrives. The selected Activity log uses its own
+ * query key so per-chapter `job_event` invalidations never refetch it in a
+ * loop; live SSE frames are merged into this history instead.
+ */
+export async function getJobWithEvents(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<JobDetail> {
+  const pageSize = 500;
+  let afterId = 0;
+  let events: JobEvent[] = [];
+  let detail: JobDetail | null = null;
+
+  while (true) {
+    const page = await getJob(
+      jobId,
+      { afterId, limit: pageSize },
+      signal,
+    );
+    detail = page;
+    events = events.concat(page.events);
+    if (page.events.length < pageSize) {
+      break;
+    }
+    const nextAfterId = page.events[page.events.length - 1].id;
+    if (nextAfterId <= afterId) {
+      break;
+    }
+    afterId = nextAfterId;
+  }
+
+  return { ...(detail as JobDetail), events };
 }
 
 export function getEvents(
@@ -441,6 +481,14 @@ export function useJobQuery(
   return useQuery({
     queryKey: queryKeys.job(jobId ?? "", filters),
     queryFn: ({ signal }) => getJob(jobId as string, filters, signal),
+    enabled: Boolean(jobId),
+  });
+}
+
+export function useJobHistoryQuery(jobId: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.jobHistory(jobId ?? ""),
+    queryFn: ({ signal }) => getJobWithEvents(jobId as string, signal),
     enabled: Boolean(jobId),
   });
 }

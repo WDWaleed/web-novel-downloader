@@ -17,8 +17,9 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <AppErrorBoundary>
         <ServiceStatusProvider value={service}>
-          <ServiceEventsBridge />
-          <RouterProvider router={router} />
+          <ServiceEventsBridge>
+            <RouterProvider router={router} />
+          </ServiceEventsBridge>
         </ServiceStatusProvider>
       </AppErrorBoundary>
     </QueryClientProvider>

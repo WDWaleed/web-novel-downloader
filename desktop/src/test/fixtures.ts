@@ -2,6 +2,9 @@ import type {
   Chapter,
   ChapterPage,
   Job,
+  JobDetail,
+  JobEvent,
+  JobPage,
   LibraryPage,
   Novel,
   NovelPreview,
@@ -209,6 +212,40 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
     created_at: "2026-12-16T12:00:00Z",
     started_at: null,
     finished_at: null,
+    ...overrides,
+  };
+}
+
+/** Compose a job list page, defaulting the total to its item count. */
+export function makeJobPage(
+  items: Job[],
+  overrides: Partial<JobPage> = {},
+): JobPage {
+  return {
+    limit: 50,
+    offset: 0,
+    ...overrides,
+    items,
+    total: overrides.total ?? items.length,
+  };
+}
+
+/** Compose a job detail response with its persisted event log. */
+export function makeJobDetail(
+  job: Job,
+  events: JobEvent[] = [],
+): JobDetail {
+  return { ...job, events };
+}
+
+/** Build a persisted per-job event row for Activity log tests. */
+export function makeJobEvent(overrides: Partial<JobEvent> = {}): JobEvent {
+  return {
+    id: 1,
+    ts: "2026-12-16T12:00:00Z",
+    level: "info",
+    message: "job_started",
+    data: { sequence: 1 },
     ...overrides,
   };
 }
