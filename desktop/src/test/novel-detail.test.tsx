@@ -11,6 +11,7 @@ import {
   makeChapterPage,
   makeJob,
   makeNovel,
+  makeUpdateResult,
 } from "./fixtures";
 import { server } from "./msw";
 import { renderApp } from "./render-app";
@@ -355,6 +356,13 @@ describe("novel detail", () => {
       "title",
       "This source does not support update checks.",
     );
+    expect(screen.getByText("Manual download only")).toBeInTheDocument();
+    expect(
+      screen.getByText(FENRIR_CAPABILITIES.update_note as string),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Download missing" }),
@@ -463,5 +471,375 @@ describe("novel detail", () => {
     expect(
       screen.getByRole("link", { name: "View activity" }),
     ).toHaveAttribute("href", "/activity");
+  });
+
+  it("shows update counts and a chapter diff preview on the detail screen", async () => {
+    const novel = makeNovel({
+      id: "diff",
+      title: "Diff Saga",
+      chapter_count: 20,
+      counts: { complete: 18 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+      last_checked_at: "2026-12-16T12:00:00Z",
+      last_update_result: makeUpdateResult({
+        status: "updates_available",
+        new: [
+          {
+            chapter_id: "new-a",
+            ordinal: 19,
+            volume: 1,
+            title: "The Long Night",
+            chapter_number: "19",
+          },
+          {
+            chapter_id: "new-b",
+            ordinal: 20,
+            volume: 1,
+            title: "Ashes of Dawn",
+            chapter_number: "20",
+          },
+        ],
+        reordered: [
+          {
+            chapter_id: "ch-5",
+            title: "The Arrival",
+            old_ordinal: 5,
+            new_ordinal: 4,
+          },
+        ],
+        removed: [
+          { chapter_id: "ch-old", ordinal: 7, title: "Lost Chapter" },
+        ],
+        counts: {
+          new: 2,
+          removed: 1,
+          reordered: 1,
+          reactivated: 0,
+          unchanged: 16,
+          remote: 20,
+          local: 18,
+        },
+      }),
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+
+    renderApp({ route: "/novels/diff" });
+
+    await screen.findByRole("heading", { level: 2, name: "Diff Saga" });
+
+    expect(screen.getByText("Updates available")).toBeInTheDocument();
+    expect(screen.getByText("2 new")).toBeInTheDocument();
+    expect(screen.getByText("1 reordered")).toBeInTheDocument();
+    expect(screen.getByText("1 removed")).toBeInTheDocument();
+    expect(screen.getByText("16 unchanged")).toBeInTheDocument();
+    expect(
+      screen.getByText("Changes were found in the source chapter index."),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("heading", { level: 3, name: "New chapters" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Reordered chapters" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Removed chapters" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The Long Night")).toBeInTheDocument();
+    expect(screen.getByText("Vol. 1 Ch. 19")).toBeInTheDocument();
+    expect(screen.getByText("Ashes of Dawn")).toBeInTheDocument();
+    expect(screen.getByText("Vol. 1 Ch. 20")).toBeInTheDocument();
+    expect(screen.getByText("The Arrival")).toBeInTheDocument();
+    expect(screen.getByText("#5 → #4")).toBeInTheDocument();
+    expect(screen.getByText("Lost Chapter")).toBeInTheDocument();
+    expect(screen.getByText("#7")).toBeInTheDocument();
+  });
+
+  it("shows added chapters in the diff preview", async () => {
+    const novel = makeNovel({
+      id: "added-only",
+      title: "Added Only",
+      chapter_count: 4,
+      counts: { complete: 3 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+      last_update_result: makeUpdateResult({
+        status: "updates_available",
+        up_to_date: false,
+        new: [
+          {
+            chapter_id: "new-only",
+            ordinal: 4,
+            volume: 1,
+            title: "A Fresh Chapter",
+            chapter_number: "4",
+          },
+        ],
+        counts: { new: 1, unchanged: 3, remote: 4, local: 3 },
+      }),
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+
+    renderApp({ route: "/novels/added-only" });
+
+    await screen.findByRole("heading", { level: 2, name: "Added Only" });
+    expect(screen.getByText("1 new")).toBeInTheDocument();
+    expect(screen.getByText("0 reordered")).toBeInTheDocument();
+    expect(screen.getByText("0 removed")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "New chapters" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("A Fresh Chapter")).toBeInTheDocument();
+    expect(screen.getByText("Vol. 1 Ch. 4")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Reordered chapters" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Removed chapters" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows reordered chapters in the diff preview", async () => {
+    const novel = makeNovel({
+      id: "reordered-only",
+      title: "Reordered Only",
+      chapter_count: 2,
+      counts: { complete: 2 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+      last_update_result: makeUpdateResult({
+        status: "updates_available",
+        up_to_date: false,
+        reordered: [
+          {
+            chapter_id: "ch-2",
+            title: "The Arrival",
+            old_ordinal: 2,
+            new_ordinal: 1,
+          },
+        ],
+        counts: { reordered: 1, unchanged: 1, remote: 2, local: 2 },
+      }),
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+
+    renderApp({ route: "/novels/reordered-only" });
+
+    await screen.findByRole("heading", { level: 2, name: "Reordered Only" });
+    expect(screen.getByText("0 new")).toBeInTheDocument();
+    expect(screen.getByText("1 reordered")).toBeInTheDocument();
+    expect(screen.getByText("0 removed")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Reordered chapters" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The Arrival")).toBeInTheDocument();
+    expect(screen.getByText("#2 → #1")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "New chapters" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Removed chapters" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows removed chapters in the diff preview", async () => {
+    const novel = makeNovel({
+      id: "removed-only",
+      title: "Removed Only",
+      chapter_count: 5,
+      counts: { complete: 4, removed: 1 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+      last_update_result: makeUpdateResult({
+        status: "updates_available",
+        up_to_date: false,
+        removed: [
+          { chapter_id: "ch-4", ordinal: 4, title: "Lost Chapter" },
+        ],
+        counts: { removed: 1, unchanged: 4, remote: 4, local: 5 },
+      }),
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+
+    renderApp({ route: "/novels/removed-only" });
+
+    await screen.findByRole("heading", { level: 2, name: "Removed Only" });
+    expect(screen.getByText("0 new")).toBeInTheDocument();
+    expect(screen.getByText("0 reordered")).toBeInTheDocument();
+    expect(screen.getByText("1 removed")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Removed chapters" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Lost Chapter")).toBeInTheDocument();
+    expect(screen.getByText("#4")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "New chapters" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Reordered chapters" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a challenge failure with Retry and queues another check", async () => {
+    const user = userEvent.setup();
+    const novel = makeNovel({
+      id: "challenged",
+      title: "Challenged Book",
+      chapter_count: 1,
+      counts: { complete: 1 },
+      status: "check_failed",
+      capabilities: FULL_CAPABILITIES,
+      last_checked_at: "2026-12-16T12:00:00Z",
+      last_update_result: makeUpdateResult({
+        status: "check_failed",
+        up_to_date: false,
+        error: {
+          code: "challenge_required",
+          message:
+            "The source requires a browser challenge before the chapter index can be read.",
+          retryable: true,
+        },
+      }),
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+    let checks = 0;
+    server.use(
+      http.post(`${novelUrl(novel.id)}/check`, () => {
+        checks += 1;
+        return HttpResponse.json(
+          makeJob({
+            id: "job-retry-check",
+            type: "check",
+            novel_id: novel.id,
+          }),
+        );
+      }),
+    );
+
+    renderApp({ route: "/novels/challenged" });
+
+    await screen.findByRole("heading", { level: 2, name: "Challenged Book" });
+    expect(screen.getByText("Check failed")).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByText("Last check failed")).toBeInTheDocument();
+    expect(
+      within(alert).getByText(
+        "The source requires a browser challenge before the chapter index can be read.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(alert).getByText("challenge_required")).toBeInTheDocument();
+    const retry = within(alert).getByRole("button", { name: "Retry" });
+    expect(retry).toBeEnabled();
+
+    await user.click(retry);
+
+    expect(await screen.findByText("Check queued.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "View activity" }),
+    ).toHaveAttribute("href", "/activity");
+    expect(checks).toBe(1);
+  });
+
+  it("shows a source check failure from the stored result", async () => {
+    const novel = makeNovel({
+      id: "source-failed",
+      title: "Source Failed",
+      chapter_count: 1,
+      counts: { complete: 1 },
+      status: "check_failed",
+      capabilities: FULL_CAPABILITIES,
+      last_update_result: makeUpdateResult({
+        status: "check_failed",
+        up_to_date: false,
+        error: {
+          code: "source_error",
+          message: "The source returned HTTP 503 while reading the index.",
+          retryable: true,
+        },
+      }),
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+
+    renderApp({ route: "/novels/source-failed" });
+
+    await screen.findByRole("heading", { level: 2, name: "Source Failed" });
+    const alert = screen.getByRole("alert");
+    expect(
+      within(alert).getByText(
+        "The source returned HTTP 503 while reading the index.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(alert).getByText("source_error")).toBeInTheDocument();
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.queryByText("2 new")).not.toBeInTheDocument();
+  });
+
+  it("keeps the up-to-date badge after a no-change check refreshes the novel", async () => {
+    const user = userEvent.setup();
+    const chapters = [1, 2, 3, 4].map((ordinal) =>
+      makeChapter({ id: ordinal, ordinal, title: `Chapter ${ordinal}` }),
+    );
+    const novel = makeNovel({
+      id: "steady-detail",
+      title: "Steady Detail",
+      chapter_count: chapters.length,
+      counts: countStates(chapters),
+      status: "up_to_date",
+      capabilities: FULL_CAPABILITIES,
+      last_checked_at: "2026-12-15T10:00:00Z",
+      last_update_result: makeUpdateResult({
+        status: "up_to_date",
+        unchanged: ["1", "2", "3", "4"],
+        counts: {
+          new: 0,
+          removed: 0,
+          reordered: 0,
+          reactivated: 0,
+          unchanged: 4,
+          remote: 4,
+          local: 4,
+        },
+      }),
+    });
+    serveNovel(novel, chapters);
+    let gets = 0;
+    server.use(
+      http.get(novelUrl(novel.id), () => {
+        gets += 1;
+        return HttpResponse.json(novel);
+      }),
+      http.post(`${novelUrl(novel.id)}/check`, () =>
+        HttpResponse.json(
+          makeJob({
+            id: "job-steady",
+            type: "check",
+            novel_id: novel.id,
+          }),
+        ),
+      ),
+    );
+
+    renderApp({ route: "/novels/steady-detail" });
+
+    await screen.findByRole("heading", { level: 2, name: "Steady Detail" });
+    expect(screen.getByText("Up to date")).toBeInTheDocument();
+    expect(screen.getByText("0 new")).toBeInTheDocument();
+    expect(screen.getByText("0 reordered")).toBeInTheDocument();
+    expect(screen.getByText("0 removed")).toBeInTheDocument();
+    expect(screen.getByText("4 unchanged")).toBeInTheDocument();
+    expect(screen.getByText("No chapter changes found.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "New chapters" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+
+    expect(await screen.findByText("Check queued.")).toBeInTheDocument();
+    await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2));
+    expect(screen.getByText("Up to date")).toBeInTheDocument();
+    expect(screen.queryByText("Updates available")).not.toBeInTheDocument();
+    expect(screen.getByText("0 new")).toBeInTheDocument();
+    expect(screen.getByText("No chapter changes found.")).toBeInTheDocument();
   });
 });

@@ -250,6 +250,40 @@ export function makeJobEvent(overrides: Partial<JobEvent> = {}): JobEvent {
   };
 }
 
+/** Build an API-shaped stored update result for check/badge tests. */
+export function makeUpdateResult(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const status =
+    typeof overrides.status === "string" ? overrides.status : "up_to_date";
+  const baseCounts = {
+    new: 0,
+    removed: 0,
+    reordered: 0,
+    reactivated: 0,
+    unchanged: 0,
+    remote: 0,
+    local: 0,
+  };
+  const overrideCounts =
+    typeof overrides.counts === "object" && overrides.counts !== null
+      ? (overrides.counts as Record<string, unknown>)
+      : {};
+  return {
+    status,
+    up_to_date: status === "up_to_date",
+    checked_at: "2026-12-16T12:00:00Z",
+    next_check_at: "2026-12-17T12:03:00Z",
+    new: [],
+    removed: [],
+    reordered: [],
+    reactivated: [],
+    unchanged: [],
+    ...overrides,
+    counts: { ...baseCounts, ...overrideCounts },
+  };
+}
+
 /** Build a complete preview response for add-flow tests. */
 export function makePreview(
   overrides: Partial<NovelPreview> = {},

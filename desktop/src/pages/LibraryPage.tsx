@@ -1,9 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowUpCircle,
   CircleAlert,
   LayoutGrid,
   LibraryBig,
   List as ListIcon,
+  LoaderCircle,
   Plus,
   RefreshCw,
   Search,
@@ -20,6 +22,7 @@ import {
 import { Link } from "react-router";
 
 import {
+  checkNovel,
   queryKeys,
   useLibraryQuery,
   type LibraryFilters,
@@ -32,8 +35,15 @@ import { AddNovelDialog } from "../components/AddNovelDialog";
 import { EmptyState } from "../components/EmptyState";
 import { NovelCover } from "../components/NovelCover";
 import { Skeleton } from "../components/Skeleton";
+import { UpdateCountBadges } from "../components/UpdateCheckPanel";
 import { formatRelativeTime, pluralize } from "../lib/format";
 import { sourceMeta, statusMeta } from "../lib/novel-display";
+import {
+  hasUpdateChanges,
+  isManualDownloadOnly,
+  manualDownloadNote,
+  updateResultForNovel,
+} from "../lib/update-check";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 
 const VIEW_STORAGE_KEY = "wndownloader.library.view";
@@ -71,6 +81,19 @@ function storedView(): LibraryView {
   }
 }
 
+function actionErrorMessage(caught: unknown): string {
+  if (caught instanceof Error) {
+    return caught.message;
+  }
+  return "The update check could not be queued.";
+}
+
+interface LibraryNotice {
+  tone: "success" | "danger";
+  text: string;
+  jobId?: string;
+}
+
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -91,6 +114,10 @@ export function LibraryPage() {
   const [view, setView] = useState<LibraryView>(storedView);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [addOpen, setAddOpen] = useState(false);
+  const [checkingIds, setCheckingIds] = useState<Set<string>>(
+    () => new Set<string>(),
+  );
+  const [notice, setNotice] = useState<LibraryNotice | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
 
@@ -144,6 +171,37 @@ export function LibraryPage() {
     clearFilters();
     void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot });
   }, [clearFilters, queryClient]);
+
+  const handleCheckNow = useCallback(
+    async (novel: Novel) => {
+      if (isManualDownloadOnly(novel) || checkingIds.has(novel.id)) {
+        return;
+      }
+      setCheckingIds((current) => new Set(current).add(novel.id));
+      setNotice(null);
+      try {
+        const job = await checkNovel(novel.id);
+        setNotice({
+          tone: "success",
+          text: "Check queued.",
+          jobId: job.id,
+        });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.jobsRoot }),
+        ]);
+      } catch (caught) {
+        setNotice({ tone: "danger", text: actionErrorMessage(caught) });
+      } finally {
+        setCheckingIds((current) => {
+          const next = new Set(current);
+          next.delete(novel.id);
+          return next;
+        });
+      }
+    },
+    [checkingIds, queryClient],
+  );
 
   const handleItemKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLAnchorElement>) => {
@@ -296,6 +354,20 @@ export function LibraryPage() {
             </select>
           </label>
 
+          <button
+            type="button"
+            className="button-secondary library-updates-filter"
+            aria-pressed={status === "updates_available"}
+            onClick={() =>
+              setStatus((current) =>
+                current === "updates_available" ? "" : "updates_available",
+              )
+            }
+          >
+            <ArrowUpCircle aria-hidden="true" />
+            Updates available ({updatesAvailable})
+          </button>
+
           <div className="library-view" role="group" aria-label="View">
             <button
               type="button"
@@ -322,6 +394,16 @@ export function LibraryPage() {
           </p>
         </div>
       </section>
+
+      {notice ? (
+        <div
+          className={`detail-notice library-notice detail-notice--${notice.tone}`}
+          role={notice.tone === "danger" ? "alert" : "status"}
+        >
+          <p>{notice.text}</p>
+          {notice.jobId ? <Link to="/activity">View activity</Link> : null}
+        </div>
+      ) : null}
 
       {library.data && items.length > 0 ? (
         <div className="library-summary" aria-live="polite">
@@ -411,24 +493,65 @@ export function LibraryPage() {
             aria-label="Novels"
             data-library-list
           >
-            {items.map((novel) => (
-              <li key={novel.id} className="library-item">
-                <Link
-                  to={`/novels/${novel.id}`}
-                  className={view === "grid" ? "novel-card" : "novel-row"}
-                  data-library-item
-                  onKeyDown={handleItemKeyDown}
-                >
-                  <NovelCover
-                    novel={novel}
-                    className={
-                      view === "grid" ? "novel-card-cover" : "novel-row-cover"
-                    }
-                  />
-                  <NovelBody novel={novel} />
-                </Link>
-              </li>
-            ))}
+            {items.map((novel) => {
+              const manualOnly = isManualDownloadOnly(novel);
+              const checking = checkingIds.has(novel.id);
+              return (
+                <li key={novel.id} className="library-item">
+                  <article
+                    className={view === "grid" ? "novel-card" : "novel-row"}
+                  >
+                    <Link
+                      to={`/novels/${novel.id}`}
+                      className={
+                        view === "grid"
+                          ? "novel-card-link"
+                          : "novel-row-link"
+                      }
+                      data-library-item
+                      onKeyDown={handleItemKeyDown}
+                    >
+                      <NovelCover
+                        novel={novel}
+                        className={
+                          view === "grid"
+                            ? "novel-card-cover"
+                            : "novel-row-cover"
+                        }
+                      />
+                      <NovelBody novel={novel} />
+                    </Link>
+                    <div className="novel-card-actions">
+                      <button
+                        type="button"
+                        className="button-secondary novel-check-button"
+                        onClick={() => void handleCheckNow(novel)}
+                        disabled={manualOnly || checking}
+                        title={
+                          manualOnly
+                            ? "This source does not support update checks."
+                            : checking
+                              ? "Queueing update check…"
+                              : novel.status === "check_failed"
+                                ? "Retry the source check."
+                                : "Check the source for new chapters."
+                        }
+                      >
+                        {checking ? (
+                          <LoaderCircle
+                            className="spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <RefreshCw aria-hidden="true" />
+                        )}
+                        Check now
+                      </button>
+                    </div>
+                  </article>
+                </li>
+              );
+            })}
           </ul>
 
           {items.length < total ? (
@@ -461,6 +584,16 @@ function NovelBody({ novel }: { novel: Novel }) {
   const status = statusMeta(novel.status);
   const source = sourceMeta(novel.source);
   const total = novel.chapter_count;
+  const result = updateResultForNovel(novel);
+  const manualOnly = isManualDownloadOnly(novel);
+  const checkError =
+    !manualOnly && novel.status === "check_failed" ? result?.error : null;
+  const showUpdateCounts =
+    !manualOnly &&
+    result !== null &&
+    (novel.status === "updates_available" ||
+      result.status === "updates_available") &&
+    hasUpdateChanges(result);
 
   return (
     <div className="novel-body">
@@ -488,8 +621,36 @@ function NovelBody({ novel }: { novel: Novel }) {
           </span>
         ) : null}
       </div>
+      {checkError ? (
+        <p className="novel-check-error" title={checkError.message}>
+          <CircleAlert aria-hidden="true" />
+          <span>{checkError.message}</span>
+        </p>
+      ) : null}
       <div className="novel-footer">
-        <span className={`badge badge--${status.tone}`}>{status.label}</span>
+        <span className="novel-badges">
+          <span
+            className={`badge badge--${status.tone}`}
+            title={
+              novel.status === "check_failed"
+                ? (result?.error?.message ?? undefined)
+                : undefined
+            }
+          >
+            {status.label}
+          </span>
+          {manualOnly ? (
+            <span
+              className="badge badge--muted"
+              title={manualDownloadNote(novel)}
+            >
+              Manual download only
+            </span>
+          ) : null}
+          {showUpdateCounts && result ? (
+            <UpdateCountBadges result={result} />
+          ) : null}
+        </span>
         <span
           className="novel-checked"
           title={novel.last_checked_at ?? "Never checked"}

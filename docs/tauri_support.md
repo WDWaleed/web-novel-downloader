@@ -1,12 +1,15 @@
 # WNDownloader desktop — development and support
 
-Status: **M8.1 activity and live job progress**, on top of the
+Status: **M8.2 manual update checks and badges**, on top of the
 `v2.0.0-alpha.2` library/API service. M6 adds the Tauri shell, supervised
 Python sidecar, React app shell, generated API client, and Windows integration.
 M7 adds the library screen, add-novel preview flow, novel detail and virtualized
 chapter list, and metadata/cover/update settings. M8.1 adds the Activity screen
 with live job progress, per-chapter logs, polling fallback, and confirmed
-cancellation. M8.1 does not tag `v2.0.0-beta.1`; that tag remains scheduled for
+cancellation. M8.2 adds manual update checks from the library and detail
+screens, update counts and chapter diff previews, last-check errors with Retry,
+update badges with an updates-available filter, and manual-only presentation for
+Fenrir Realm. M8.2 does not tag `v2.0.0-beta.1`; that tag remains scheduled for
 M8.6, after the library, job, and settings screens are complete.
 
 The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
@@ -105,8 +108,9 @@ service; the UI never opens library files directly.
   Press Enter to open the focused novel.
 - **Filters and sort** cover all sources (Novelight, Fenrir Realm, Royal Road),
   status (Up to date, Updates available, Check failed, Not checked), and sort
-  order (Recently updated, Recently added, Title A-Z, Last checked). A
-  no-match state offers **Clear filters**.
+  order (Recently updated, Recently added, Title A-Z, Last checked). The
+  **Updates available** quick toggle applies the same status filter without
+  opening the status menu. A no-match state offers **Clear filters**.
 - **Views** switch between grid and list; the choice is stored under
   `wndownloader.library.view`. Lists load 60 novels at a time with **Load more**.
 - Cards show the cover (streamed from the local service when `cover_path` is
@@ -114,6 +118,11 @@ service; the UI never opens library files directly.
   and total chapters, failed-chapter counts, and last-checked time. The summary
   counts updates available and failed checks. Loading, empty-library, no-match,
   and error-with-Retry states are included.
+- Cards with changes show new, reordered, and removed counts from the stored
+  check result, and failed checks show the last error message. **Check now** on
+  a card queues a background check and shows a **Check queued** notice with a
+  **View activity** link. Fenrir Realm cards show **Manual download only** with
+  the capability note, and their **Check now** action is disabled.
 
 ### Add a novel
 
@@ -146,7 +155,13 @@ description, last/next check times, EPUB filename and age, chapter progress,
 and the action bar:
 
 - **Check now** checks the source index (disabled for Fenrir Realm, whose
-  rendered chapter grid provides no stable IDs or diff support).
+  rendered chapter grid provides no stable IDs or diff support). The detail
+  screen shows the latest check result below the header: new, reordered,
+  removed, reactivated, and unchanged counts; a chapter diff preview with
+  volume/chapter references, titles, and old-to-new positions for reordered
+  chapters; an up-to-date message when nothing changed; or the stored failure
+  with its code and a **Retry** action. Fenrir Realm shows a manual-download-only
+  panel with its capability note instead of check actions.
 - **Download missing** downloads chapters that are not complete (disabled when
   nothing is missing).
 - **Update** checks and downloads new chapters (requires an index with diff
@@ -585,7 +600,12 @@ only at chapter boundaries, emitting `job_cancelled` and `job_finished`.
 Completed chapters stay saved, and cancelled updates retain any previous EPUB.
 
 Scheduled checks fetch metadata and the remote index only; they never fetch a
-chapter page and never depend on a local manifest. Fenrir Realm's rendered-grid
+chapter page and never depend on a local manifest. The latest check outcome is
+stored as `last_update_result` with `status` (`up_to_date`, `updates_available`,
+or `check_failed`), timestamps, new/removed/reordered/reactivated/unchanged
+entries and counts, and an optional `error` envelope with `code`, `message`,
+`details`, and `retryable`. Manual checks use the same path as scheduled checks
+and emit the usual job and `library_changed` events. Fenrir Realm's rendered-grid
 index has no stable IDs or diff support, so it rejects manual checks with
 `unsupported_capability` and is skipped by the scheduler while its next due
 time advances. A `metadata` job refreshes stored metadata from the source and
@@ -661,10 +681,18 @@ cancels at a chapter boundary and moves to Recent, plus history pagination,
 log deduplication, polling fallback, queued cancellation, and cancel-error
 coverage.
 
+M8.2 gate evidence (2026-12-19): 595 Python tests (3 skipped, OK) with ruff and
+mypy clean, 98 desktop tests across 15 files, `tsc --noEmit`, and the Vite
+production build pass. Coverage includes update-result parsing and diff
+formatting, library-card and detail check queueing, additions/reorders/removals,
+challenge and source failures with Retry, card error summaries, the Updates
+available quick filter, Fenrir manual-only states, and no-change checks that
+leave the Up to date badge unchanged.
+
 ## Release status
 
 - `v2.0.0-alpha.2` remains the latest tag and describes the service/API layer.
-- M6, M7, and M8.1 are committed without a tag. `v2.0.0-beta.1` is reserved for
-  M8.6, after the feature-complete desktop UI.
+- M6, M7, M8.1, and M8.2 are committed without a tag. `v2.0.0-beta.1` is reserved
+  for M8.6, after the feature-complete desktop UI.
 - Packaging, the bundled service executable, installer validation, and updater
   signing remain M9–M10 work. Until then, `tauri dev` is the supported path.

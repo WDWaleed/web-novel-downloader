@@ -32,6 +32,7 @@ import { EditNovelDialog } from "../components/EditNovelDialog";
 import { EmptyState } from "../components/EmptyState";
 import { NovelCover } from "../components/NovelCover";
 import { Skeleton } from "../components/Skeleton";
+import { UpdateCheckPanel } from "../components/UpdateCheckPanel";
 import { openPath, revealPath } from "../lib/diagnostics";
 import {
   formatDateTime,
@@ -39,6 +40,7 @@ import {
   pluralize,
 } from "../lib/format";
 import { sourceMeta, statusMeta } from "../lib/novel-display";
+import { supportsUpdateChecks } from "../lib/update-check";
 
 type ActionKind = "check" | "download" | "update" | "rebuild" | "open" | "reveal";
 
@@ -139,8 +141,7 @@ export function NovelDetailPage() {
   const item = novel.data;
   const status = statusMeta(item.status);
   const source = sourceMeta(item.source);
-  const capabilities = item.capabilities;
-  const canDiff = !capabilities || capabilities.supports_diff_update;
+  const canDiff = supportsUpdateChecks(item);
   const total = item.chapter_count;
   const complete = item.counts.complete ?? 0;
   const failed = item.counts.failed ?? 0;
@@ -179,6 +180,7 @@ export function NovelDetailPage() {
           queryKey: queryKeys.chaptersRoot(item.id),
         }),
         queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.jobsRoot }),
       ]);
     } catch (caught) {
       setNotice({ tone: "danger", text: errorMessage(caught) });
@@ -473,6 +475,15 @@ export function NovelDetailPage() {
           ) : null}
         </div>
       </section>
+
+      <UpdateCheckPanel
+        novel={item}
+        onRetry={() =>
+          void queueJob("check", "Check", () => checkNovel(item.id))
+        }
+        retrying={pending === "check"}
+        retryDisabled={busy}
+      />
 
       <ChapterPanel
         novel={item}
