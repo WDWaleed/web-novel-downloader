@@ -11,16 +11,20 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from manifest import ManifestStore
+from service.wndownloader_service.checks import (
+    next_check_time,
+    record_check_failure,
+    run_update_check,
+)
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.core.engine import Engine, JobResult
 from service.wndownloader_service.core.errors import (
     JobCancelled,
     ServiceError,
 )
-from service.wndownloader_service.core.events import EventSink, JobEvent
+from service.wndownloader_service.core.events import EventSink, JobEvent, JobEventType
 from service.wndownloader_service.core.protocol import SourceAdapter
 from service.wndownloader_service.core.types import NovelMetadata, SourceName
-from service.wndownloader_service.db import utc_now
 from service.wndownloader_service.models import JobRow, NovelRow
 from service.wndownloader_service.sources import create_adapter
 
@@ -257,9 +261,11 @@ class ServiceJobExecutor:
             )
         novel = self.context.novels.require(job.novel_id)
         payload = _payload(job)
+        if job.type == "check":
+            return self._run_check(job, novel, sink, cancel)
         if job.type == "metadata":
             return self._refresh_metadata(novel)
-        if job.type not in {"check", "download", "update", "rebuild"}:
+        if job.type not in {"download", "update", "rebuild"}:
             raise ServiceError(
                 "unsupported job type.",
                 details={"job_id": job.id, "type": job.type},
@@ -276,11 +282,7 @@ class ServiceJobExecutor:
             adapter_factory=self.adapter_factory,
             cover_path=_absolute_cover(self.context, novel),
         )
-        if job.type == "check":
-            result = engine.check_updates(
-                novel.source_url, source=novel.source
-            )
-        elif job.type == "download":
+        if job.type == "download":
             result = engine.download_selection(
                 novel.source_url,
                 source=novel.source,
@@ -304,9 +306,142 @@ class ServiceJobExecutor:
 
         self._sync_chapters(novel)
         self._store_epub(novel, result)
-        if job.type == "check":
-            self._record_check(novel, result)
         return _execution(result)
+
+    def _run_check(
+        self,
+        job: JobRow,
+        novel: NovelRow,
+        sink: EventSink,
+        cancel: Callable[[], bool],
+    ) -> JobExecution:
+        """Run a database-aware check without fetching a chapter page."""
+        sequence = 0
+
+        def emit(event: JobEventType, data: dict[str, Any]) -> None:
+            nonlocal sequence
+            sequence += 1
+            sink(
+                JobEvent(
+                    event=event,
+                    job_id=job.id,
+                    sequence=sequence,
+                    data=data,
+                )
+            )
+
+        emit(
+            "job_started",
+            {
+                "mode": "check_updates",
+                "source": novel.source,
+                "url": novel.source_url,
+            },
+        )
+        try:
+            outcome = run_update_check(
+                self.context,
+                novel,
+                adapter_factory=self.adapter_factory,
+                cancel=cancel,
+            )
+        except JobCancelled:
+            self.context.novels.update(
+                novel.id,
+                next_check_at=next_check_time(
+                    novel.check_interval_minutes
+                ),
+            )
+            raise
+        except Exception as exc:
+            error = (
+                exc.to_dict()
+                if isinstance(exc, ServiceError)
+                else {
+                    "code": "internal_error",
+                    "message": "the update check failed unexpectedly.",
+                    "retryable": True,
+                }
+            )
+            record_check_failure(self.context, novel, error)
+            self.context.events.append(
+                "library_changed",
+                novel_id=novel.id,
+                data={"action": "checked", "status": "check_failed"},
+            )
+            emit("job_failed", {"mode": "check_updates", "error": error})
+            raise
+
+        summary = outcome.to_dict()
+        emit(
+            "index_resolved",
+            {
+                "total": outcome.total_remote,
+                "new": len(outcome.new),
+                "removed": len(outcome.removed),
+                "reordered": len(outcome.reordered),
+                "unchanged": len(outcome.unchanged),
+            },
+        )
+        emit(
+            "job_completed",
+            {
+                "mode": "check_updates",
+                "status": outcome.status,
+                "diff": summary,
+            },
+        )
+        self.context.events.append(
+            "library_changed",
+            novel_id=novel.id,
+            data={
+                "action": "checked",
+                "status": outcome.status,
+                "new": len(outcome.new),
+                "removed": len(outcome.removed),
+                "reordered": len(outcome.reordered),
+            },
+        )
+
+        auto_applied = False
+        if outcome.new and novel.auto_apply_updates:
+            try:
+                update = self.context.jobs.enqueue(
+                    "update",
+                    novel_id=novel.id,
+                    payload={"build": True, "reason": "auto_apply"},
+                    ignore_active=True,
+                )
+            except Exception:
+                logger.exception(
+                    "Could not queue the automatic update for %s.", novel.id
+                )
+            else:
+                auto_applied = True
+                self.context.events.append(
+                    "job_queued",
+                    novel_id=novel.id,
+                    job_id=update.id,
+                    data={"type": "update", "reason": "auto_apply"},
+                )
+
+        message = (
+            "up to date"
+            if outcome.up_to_date
+            else (
+                f"{len(outcome.new)} new, {len(outcome.removed)} removed, "
+                f"{len(outcome.reordered)} reordered"
+            )
+        )
+        return JobExecution(
+            status="succeeded",
+            result={
+                "status": outcome.status,
+                "diff": summary,
+                "auto_apply_queued": auto_applied,
+            },
+            message=message,
+        )
 
     def _refresh_metadata(self, novel: NovelRow) -> JobExecution:
         adapter = self.adapter_factory(novel.source)
@@ -332,6 +467,11 @@ class ServiceJobExecutor:
         )
 
     def _sync_chapters(self, novel: NovelRow) -> None:
+        removed_ids = {
+            row.source_chapter_id
+            for row in self.context.chapters.all_for_novel(novel.id)
+            if row.state == "removed"
+        }
         novel_dir = self.context.files.novel_dir(novel.id)
         store = ManifestStore(
             str(novel_dir),
@@ -342,6 +482,8 @@ class ServiceJobExecutor:
             author=novel.author,
         )
         self.context.chapters.sync_from_manifest(novel, store.manifest)
+        for chapter_id in removed_ids:
+            self.context.chapters.mark_removed(novel.id, chapter_id)
 
     def _store_epub(self, novel: NovelRow, result: JobResult) -> None:
         if not result.epub_path:
@@ -354,23 +496,6 @@ class ServiceJobExecutor:
             return
         self.context.novels.set_epub(
             novel.id, self.context.files.relative(path)
-        )
-
-    def _record_check(self, novel: NovelRow, result: JobResult) -> None:
-        diff = result.diff
-        status = (
-            "up_to_date"
-            if diff is not None and diff.up_to_date
-            else "updates_available"
-            if diff is not None
-            else novel.status
-        )
-        self.context.novels.record_check(
-            novel.id,
-            status=status,
-            checked_at=utc_now(),
-            next_check_at=novel.next_check_at,
-            result=diff.to_dict() if diff is not None else None,
         )
 
 

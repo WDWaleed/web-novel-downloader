@@ -38,7 +38,7 @@ class ConfigDefaultsTests(unittest.TestCase):
     def test_feature_flags_have_safe_defaults(self) -> None:
         flags = service_config.ServiceConfig.from_env({}).feature_flags
 
-        self.assertFalse(flags.scheduler)
+        self.assertTrue(flags.scheduler)
         self.assertTrue(flags.browser_fallback)
         self.assertFalse(flags.raw_cache)
 

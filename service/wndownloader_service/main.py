@@ -21,8 +21,9 @@ from service.wndownloader_service.api.previews import PreviewStore
 from service.wndownloader_service.config import ServiceConfig
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.db import Database
+from service.wndownloader_service.scheduler import JobScheduler
 from service.wndownloader_service.sources import create_adapter
-from service.wndownloader_service.worker import JobWorker
+from service.wndownloader_service.worker import JobWorker, ServiceJobExecutor
 
 CORS_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type", "X-Request-ID", "Range"]
@@ -42,18 +43,32 @@ def create_app(
     settings = config or ServiceConfig.from_env()
     context = AppContext.create(settings, database)
     bearer_token = settings.api_token if token is None else token
-    worker = JobWorker(context) if start_background else None
+    executor = ServiceJobExecutor(
+        context, adapter_factory=adapter_factory
+    )
+    worker = JobWorker(context, executor=executor) if start_background else None
+    scheduler = (
+        JobScheduler(
+            context, worker, adapter_factory=adapter_factory
+        )
+        if worker is not None and settings.feature_flags.scheduler
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         context.initialize()
         if worker is not None:
             worker.start()
+        if scheduler is not None:
+            scheduler.start()
         application.state.started = True
         try:
             yield
         finally:
             application.state.stopping = True
+            if scheduler is not None:
+                scheduler.stop()
             if worker is not None:
                 worker.stop()
             context.close()
@@ -75,6 +90,7 @@ def create_app(
     app.state.previews = previews if previews is not None else PreviewStore()
     app.state.adapter_factory = adapter_factory
     app.state.worker = worker
+    app.state.scheduler = scheduler
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(

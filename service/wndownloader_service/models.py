@@ -214,11 +214,19 @@ class IndexSync:
     reactivated: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
     reordered: tuple[str, ...] = ()
+    unchanged: tuple[str, ...] = ()
 
     @property
     def changed(self) -> bool:
         return bool(
             self.added or self.updated or self.reactivated or self.removed or self.reordered
+        )
+
+    @property
+    def has_updates(self) -> bool:
+        """Return True when a daily check has something to report."""
+        return bool(
+            self.added or self.reactivated or self.removed or self.reordered
         )
 
 

@@ -438,6 +438,7 @@ class ChapterRepository:
         reactivated: list[str] = []
         removed: list[str] = []
         reordered: list[str] = []
+        unchanged: list[str] = []
 
         with self._write() as connection:
             existing_rows = connection.execute(
@@ -476,6 +477,8 @@ class ChapterRepository:
                     reactivated.append(ref.source_chapter_id)
                 if int(row["ordinal"]) != ref.ordinal:
                     reordered.append(ref.source_chapter_id)
+                elif not was_removed:
+                    unchanged.append(ref.source_chapter_id)
                 connection.execute(
                     """
                     UPDATE chapters SET
@@ -521,6 +524,7 @@ class ChapterRepository:
             reactivated=tuple(reactivated),
             removed=tuple(removed),
             reordered=tuple(reordered),
+            unchanged=tuple(unchanged),
         )
 
     def sync_from_manifest(
@@ -786,6 +790,62 @@ class JobRepository:
             raise ValueError(f"unsupported job type {job_type!r}")
         job_id = str(uuid.uuid4())
         with self._write() as connection:
+            connection.execute(
+                """
+                INSERT INTO jobs(
+                    id, novel_id, type, status, priority, payload_json, created_at
+                ) VALUES (?, ?, ?, 'queued', ?, ?, ?)
+                """,
+                (
+                    job_id,
+                    novel_id,
+                    job_type,
+                    priority,
+                    _dump(dict(payload or {})),
+                    utc_now(),
+                ),
+            )
+        row = self.get(job_id)
+        if row is None:  # pragma: no cover - insert succeeded above
+            raise RuntimeError("job row disappeared after insert")
+        return row
+
+    def enqueue(
+        self,
+        job_type: str,
+        *,
+        novel_id: str | None = None,
+        payload: Mapping[str, Any] | None = None,
+        priority: int = 100,
+        ignore_active: bool = False,
+    ) -> JobRow:
+        """Insert a job, atomically rejecting a second active job per novel.
+
+        The active check and the insert share one immediate transaction so the
+        scheduler and an API request cannot both queue work for one novel.
+        """
+        if job_type not in JOB_TYPES:
+            raise ValueError(f"unsupported job type {job_type!r}")
+        job_id = str(uuid.uuid4())
+        with self._write() as connection:
+            if novel_id is not None and not ignore_active:
+                active = connection.execute(
+                    """
+                    SELECT id, status FROM jobs
+                    WHERE novel_id = ? AND status IN ('queued', 'running')
+                    ORDER BY created_at ASC LIMIT 1
+                    """,
+                    (novel_id,),
+                ).fetchone()
+                if active is not None:
+                    raise ConflictError(
+                        "a job is already active for this novel.",
+                        details={
+                            "novel_id": novel_id,
+                            "job_id": str(active["id"]),
+                            "status": str(active["status"]),
+                        },
+                    )
             connection.execute(
                 """
                 INSERT INTO jobs(

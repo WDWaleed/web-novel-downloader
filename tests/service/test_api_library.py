@@ -110,6 +110,8 @@ class PreviewAndLibraryTests(LibraryApiTestBase):
         self.assertEqual(novel["metadata"], {"rating": 4.5})
         self.assertTrue(novel["auto_update"])
         self.assertFalse(novel["auto_apply_updates"])
+        self.assertIsNotNone(novel["next_check_at"])
+        self.assertEqual(novel["check_interval_minutes"], 1440)
         self.assertEqual(self.factory.adapter.metadata_calls, 1)
         self.assertTrue(
             self.context.files.novel_dir(novel["id"]).is_dir()

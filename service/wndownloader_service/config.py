@@ -39,7 +39,7 @@ _FALSE_VALUES = {"0", "false", "no", "off"}
 class FeatureFlags:
     """Feature switches resolved from the environment at startup."""
 
-    scheduler: bool = False
+    scheduler: bool = True
     browser_fallback: bool = True
     raw_cache: bool = False
 
@@ -74,7 +74,7 @@ class ServiceConfig:
             styles_path=resolve_style_path(),
             resources_dir=resolve_resources_dir(),
             feature_flags=FeatureFlags(
-                scheduler=_env_bool(values, "WNDOWNLOADER_FEATURE_SCHEDULER", False),
+                scheduler=_env_bool(values, "WNDOWNLOADER_FEATURE_SCHEDULER", True),
                 browser_fallback=_env_bool(
                     values, "WNDOWNLOADER_FEATURE_BROWSER_FALLBACK", True
                 ),

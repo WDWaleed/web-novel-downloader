@@ -33,9 +33,9 @@ from service.wndownloader_service.api.schemas import (
     UpdateRequest,
 )
 from service.wndownloader_service.api.streaming import stream_file
+from service.wndownloader_service.checks import next_check_time
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.core.errors import (
-    ConflictError,
     FilesystemError,
     NotFoundError,
     UnsupportedCapability,
@@ -129,6 +129,7 @@ def add_novel(
         auto_update=payload.auto_update,
         auto_apply_updates=payload.auto_apply_updates,
         check_interval_minutes=payload.check_interval_minutes,
+        next_check_at=next_check_time(payload.check_interval_minutes),
         metadata=metadata.metadata,
     )
     try:
@@ -426,17 +427,7 @@ def _enqueue(
     job_type: str,
     payload: dict[str, object],
 ) -> JobOut:
-    active = context.jobs.active_for_novel(novel.id)
-    if active is not None:
-        raise ConflictError(
-            "a job is already active for this novel.",
-            details={
-                "novel_id": novel.id,
-                "job_id": active.id,
-                "status": active.status,
-            },
-        )
-    job = context.jobs.create(job_type, novel_id=novel.id, payload=payload)
+    job = context.jobs.enqueue(job_type, novel_id=novel.id, payload=payload)
     context.events.append(
         "job_queued",
         novel_id=novel.id,
