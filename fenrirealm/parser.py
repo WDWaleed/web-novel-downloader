@@ -4,10 +4,10 @@ Extracts title, body, and novel metadata using BeautifulSoup.
 """
 
 from __future__ import annotations
+
 import html as html_module
 import logging
 import re
-from typing import Optional
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
@@ -15,8 +15,8 @@ from bs4 import BeautifulSoup
 from fenrirealm.config import (
     BASE_URL,
     SELECTOR_CHAPTER_VIEW,
-    SELECTOR_TITLE,
     SELECTOR_CONTENT,
+    SELECTOR_TITLE,
 )
 from parser import Chapter, ChapterMeta, NovelInfo  # reuse existing dataclasses
 
@@ -27,7 +27,7 @@ def parse_fenrirealm_chapter(
     html: str,
     chapter_number: int,
     url: str,
-) -> Optional[Chapter]:
+) -> Chapter | None:
     """
     Parse a rendered Fenrir Realm chapter page.
     Returns None if the chapter does not exist (404-equivalent: no chapter-view div).
@@ -172,7 +172,7 @@ def parse_fenrirealm_series_info(html: str, url: str) -> NovelInfo:
     if not title:
         og_title = soup.find("meta", property="og:title")
         if og_title:
-            title = og_title.get("content", "").strip()
+            title = str(og_title.get("content") or "").strip()
 
     # ── Description ────────────────────────────────────────────────────────
     description = ""
@@ -189,24 +189,28 @@ def parse_fenrirealm_series_info(html: str, url: str) -> NovelInfo:
     if not description:
         og_desc = soup.find("meta", attrs={"name": "description"})
         if og_desc:
-            description = og_desc.get("content", "").strip()
+            description = str(og_desc.get("content") or "").strip()
 
     # ── Cover Image URL ────────────────────────────────────────────────────
     cover_url = ""
     img_el = soup.select_one("div.lazy-image-wrapper > img.lazy-image-target")
     if img_el:
-        cover_url = img_el.get("data-src") or img_el.get("src") or ""
+        cover_url = str(
+            img_el.get("data-src") or img_el.get("src") or ""
+        )
     if not cover_url:
         # Any img inside a lazy-image-wrapper
         wrapper = soup.select_one(".lazy-image-wrapper")
         if wrapper:
             img = wrapper.find("img")
             if img:
-                cover_url = img.get("data-src") or img.get("src") or ""
+                cover_url = str(
+                    img.get("data-src") or img.get("src") or ""
+                )
     if not cover_url:
         og_img = soup.find("meta", property="og:image")
         if og_img:
-            cover_url = og_img.get("content", "").strip()
+            cover_url = str(og_img.get("content") or "").strip()
     if cover_url:
         cover_url = urljoin(url or BASE_URL, cover_url.strip())
 
@@ -252,11 +256,11 @@ def parse_fenrirealm_series_info(html: str, url: str) -> NovelInfo:
     # ── Status ─────────────────────────────────────────────────────────────
     status = ""
     for sel in (".status", "[class*='status']", ".badge", ".label"):
-        el = soup.select_one(sel)
-        if el:
-            text = el.get_text(strip=True).lower()
+        status_el = soup.select_one(sel)
+        if status_el:
+            text = status_el.get_text(strip=True).lower()
             if any(kw in text for kw in ("ongoing", "completed", "hiatus", "dropped", "releasing")):
-                status = el.get_text(strip=True)
+                status = status_el.get_text(strip=True)
                 break
 
     # ── Chapter list ───────────────────────────────────────────────────────
@@ -266,7 +270,7 @@ def parse_fenrirealm_series_info(html: str, url: str) -> NovelInfo:
     chapter_numbers: list[int] = []
     _ch_num_re = re.compile(r"/series/[^/]+/(\d+)(?:/|$)")
     for a in chapter_links:
-        href = a.get("href", "")
+        href = str(a.get("href") or "")
         m = _ch_num_re.search(href)
         if m:
             chapter_numbers.append(int(m.group(1)))

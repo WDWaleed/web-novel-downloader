@@ -560,7 +560,7 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
 
     def _read_chapter(self, ordinal):
         path = os.path.join(self.chapters_dir, f"chapter_{ordinal:04d}.html")
-        with open(path, "r", encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             return handle.read()
 
     def test_fetch_details_parses_metadata_and_reading_order(self):

@@ -5,17 +5,16 @@ parses HTML, and passes chapters to the existing save + EPUB pipeline.
 """
 
 from __future__ import annotations
+
+import argparse
 import atexit
 import logging
 import os
 import sys
-import argparse
-from typing import Optional
 
 # Ensure stdout/stderr use UTF-8 on Windows to avoid cp1252 UnicodeEncodeError
 # with Rich's spinner/box-drawing characters.
 if sys.platform == "win32":
-    import io
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):
@@ -43,10 +42,9 @@ from fenrirealm.config import (
     BASE_URL,
     CHAPTER_URL_TEMPLATE,
     FIRST_CHAPTER,
-    SERIES_TITLE,
     SERIES_AUTHOR,
     SERIES_SLUG,
-    EPUB_FILENAME,
+    SERIES_TITLE,
 )
 from fenrirealm.fetcher import (
     close_browser,
@@ -54,7 +52,7 @@ from fenrirealm.fetcher import (
     get_active_context,
     resolve_pacing,
 )
-from fenrirealm.parser import parse_fenrirealm_chapter, is_end_of_series
+from fenrirealm.parser import is_end_of_series, parse_fenrirealm_chapter
 from fetcher import download_cover_image, sleep_with_jitter  # reuse existing rate-limiter
 from manifest import ManifestStore
 from utils import extract_novel_slug, resolve_output_dir, slugify
@@ -103,7 +101,7 @@ def _build_summary_table(rows: list[dict]) -> Table:
 def _is_chapter_cached(
     chapter_number: int,
     chapters_dir: str,
-    manifest: Optional[ManifestStore] = None,
+    manifest: ManifestStore | None = None,
 ) -> bool:
     """Return True when a chapter is cached and still matches its manifest record."""
     if manifest is not None:
@@ -122,7 +120,7 @@ def _compile_epub(
     chapters_dir: str,
     selected_files: list[str],
     lang: str,
-    cover_image_path: Optional[str],
+    cover_image_path: str | None,
 ) -> None:
     """Compile the EPUB for the resolved scope and print the result panel."""
     if getattr(args, "no_epub", False):
@@ -252,7 +250,7 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
     )
 
     # Resolve cover image (Issue 7: automatic cover fetching and embedding)
-    cover_image_path: Optional[str] = getattr(args, "cover", None)
+    cover_image_path: str | None = getattr(args, "cover", None)
     if not cover_image_path:
         cover_url = getattr(args, "cover_url", None)
         if not cover_url and getattr(args, "url", None):

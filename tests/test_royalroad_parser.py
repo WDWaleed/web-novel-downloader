@@ -42,7 +42,7 @@ class TestRoyalRoadPackageScaffold(unittest.TestCase):
 
     def test_unknown_attribute_raises(self):
         with self.assertRaises(AttributeError):
-            royalroad.does_not_exist
+            _ = royalroad.does_not_exist
 
     def test_config_has_conservative_network_defaults(self):
         self.assertEqual(config.BASE_URL, "https://www.royalroad.com")

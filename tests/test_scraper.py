@@ -6,7 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from parser import ChapterMeta
 from scraper import (
@@ -627,8 +627,8 @@ class TestScraper(unittest.TestCase):
     @patch("fenrirealm.parser.fetch_fenrirealm_info")
     def test_display_novel_info_flow_dispatches_to_fenrirealm(self, mock_fetch_info):
         """display_novel_info_flow() calls fetch_fenrirealm_info for fenrirealm.com URLs."""
-        from scraper import display_novel_info_flow
         from parser import NovelInfo
+        from scraper import display_novel_info_flow
         mock_info = NovelInfo(
             url="https://fenrirealm.com/series/absolute-regression",
             book_id="absolute-regression",
@@ -658,8 +658,8 @@ class TestScraper(unittest.TestCase):
     @patch("scraper.fetch_novel_details")
     def test_display_novel_info_flow_uses_novelight_for_novelight_urls(self, mock_fetch_details):
         """display_novel_info_flow() calls fetch_novel_details for novelight.net URLs."""
-        from scraper import display_novel_info_flow
         from parser import NovelInfo
+        from scraper import display_novel_info_flow
         mock_info = NovelInfo(
             url="https://novelight.net/book/ghost-story",
             book_id="123",
@@ -939,8 +939,8 @@ class TestScraper(unittest.TestCase):
     def test_scrape_fenrirealm_auto_downloads_and_embeds_cover(
         self, mock_build_epub, mock_fetch_html, mock_fetch_info, mock_download_cover
     ):
-        from parser import NovelInfo
         from fenrirealm.scraper import scrape_fenrirealm
+        from parser import NovelInfo
 
         mock_fetch_info.return_value = NovelInfo(
             url="https://fenrirealm.com/series/absolute-regression",

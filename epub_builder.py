@@ -3,14 +3,13 @@ EPUB assembly module using Pandoc (via pypandoc).
 Compiles cleaned HTML chapters into a polished EPUB3 document with volume-aware nested TOC.
 """
 
-import glob
 import logging
 import os
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from html import escape, unescape
-from typing import Optional, Sequence
 
 import pypandoc
 from bs4 import BeautifulSoup
@@ -21,7 +20,6 @@ from config import (
     BOOK_TITLE,
     CHAPTERS_DIR,
     EPUB_FILENAME,
-    OUTPUT_DIR,
 )
 from manifest import ManifestStore, atomic_write_text
 from parser import (
@@ -37,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 def get_chapter_filepath(
     chapter_number: int,
-    volume: Optional[int] = None,
+    volume: int | None = None,
     output_dir: str = CHAPTERS_DIR,
 ) -> str:
     """
@@ -92,7 +90,7 @@ def get_chapter_write_path(
     return get_chapter_filepath(ordinal, output_dir=output_dir)
 
 
-def extract_next_url_from_file(filepath: str) -> Optional[str]:
+def extract_next_url_from_file(filepath: str) -> str | None:
     """
     Read the next chapter URL stored in a saved chapter HTML file's meta tag.
     Returns None if file does not exist or meta tag is not present.
@@ -100,7 +98,7 @@ def extract_next_url_from_file(filepath: str) -> Optional[str]:
     if not os.path.isfile(filepath):
         return None
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             content = f.read(4096)
         match = re.search(
             r'<meta\s+name=["\']next-chapter-url["\']\s+content=["\']([^"\']+)["\']',
@@ -152,7 +150,7 @@ def ensure_chapter_title_normalized(filepath: str, chapter_num: int) -> None:
     if not os.path.isfile(filepath):
         return
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             content = f.read()
 
         heading_match = re.search(r"<(h[12])>(.*?)</\1>", content)
@@ -191,7 +189,7 @@ def sanitize_saved_chapter_file(filepath: str) -> bool:
     if not os.path.isfile(filepath) or "title.html" in filepath:
         return False
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             content = f.read()
 
         soup = BeautifulSoup(content, "html.parser")
@@ -250,7 +248,7 @@ def save_chapter_file(
     output_dir: str = CHAPTERS_DIR,
     lang: str = BOOK_LANGUAGE,
     use_volumes: bool = True,
-    manifest: Optional[ManifestStore] = None,
+    manifest: ManifestStore | None = None,
 ) -> str:
     """
     Write a single chapter to an HTML file suitable for Pandoc compilation.
@@ -281,9 +279,10 @@ def save_chapter_file(
         os.makedirs(target_dir, exist_ok=True)
     heading_tag = "h2" if has_vol else "h1"
 
+    next_url = getattr(chapter, "next_url", None)
     next_meta = (
-        f'\n    <meta name="next-chapter-url" content="{escape(chapter.next_url, quote=True)}">'
-        if getattr(chapter, "next_url", None)
+        f'\n    <meta name="next-chapter-url" content="{escape(next_url, quote=True)}">'
+        if next_url
         else ""
     )
 
@@ -349,9 +348,9 @@ def write_pandoc_defaults(
     book_title: str = "",
     book_author: str = "",
     book_language: str = "en",
-    css_file: Optional[str] = None,
-    cover_image: Optional[str] = None,
-    book_description: Optional[str] = None,
+    css_file: str | None = None,
+    cover_image: str | None = None,
+    book_description: str | None = None,
 ) -> str:
     """
     Generate a Pandoc defaults YAML file to bypass Windows command-line length
@@ -397,17 +396,17 @@ def write_pandoc_defaults(
 
 
 def build_epub(
-    chapters: Optional[Sequence[Chapter]] = None,
-    chapter_files: Optional[Sequence[str]] = None,
-    output_dir: Optional[str] = None,
-    epub_filename: Optional[str] = None,
+    chapters: Sequence[Chapter] | None = None,
+    chapter_files: Sequence[str] | None = None,
+    output_dir: str | None = None,
+    epub_filename: str | None = None,
     book_title: str = BOOK_TITLE,
     book_author: str = BOOK_AUTHOR,
     book_language: str = BOOK_LANGUAGE,
-    book_description: Optional[str] = None,
-    cover_image: Optional[str] = None,
-    css_file: Optional[str] = "styles.css",
-    use_volumes: Optional[bool] = None,
+    book_description: str | None = None,
+    cover_image: str | None = None,
+    css_file: str | None = "styles.css",
+    use_volumes: bool | None = None,
 ) -> str:
     """
     Compile chapters into an EPUB3 file using Pandoc.

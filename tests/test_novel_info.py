@@ -6,7 +6,6 @@ import unittest
 
 from parser import NovelInfo, parse_novel_info
 
-
 SAMPLE_BOOK_HTML = """
 <!doctype html>
 <html lang="en">

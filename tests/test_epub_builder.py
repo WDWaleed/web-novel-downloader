@@ -38,7 +38,7 @@ class TestEpubBuilder(unittest.TestCase):
         )
         saved_path = save_chapter_file(chapter, output_dir=self.test_dir)
         self.assertTrue(os.path.exists(saved_path))
-        with open(saved_path, "r", encoding="utf-8") as f:
+        with open(saved_path, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("<h1>Chapter 1: Intro</h1>", content)
         self.assertIn("<p>Story begins here.</p>", content)
@@ -58,7 +58,7 @@ class TestEpubBuilder(unittest.TestCase):
             next_url='https://example.com/chapter?x=1&y="2"',
         )
         saved_path = save_chapter_file(chapter, output_dir=self.test_dir)
-        with open(saved_path, "r", encoding="utf-8") as f:
+        with open(saved_path, encoding="utf-8") as f:
             content = f.read()
 
         escaped_title = 'Ch. 1 - A &amp; B &lt;C&gt; &quot;D&quot;'
@@ -98,7 +98,7 @@ class TestEpubBuilder(unittest.TestCase):
         saved_path = save_chapter_file(chapter, output_dir=self.test_dir)
 
         self.assertIn("vol_01", saved_path)
-        with open(saved_path, "r", encoding="utf-8") as f:
+        with open(saved_path, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("<h2>Vol. 1 Ch. 1 - A &amp; B &lt;C&gt;</h2>", content)
         self.assertNotIn("<C>", content)
@@ -183,7 +183,7 @@ class TestEpubBuilder(unittest.TestCase):
 
         self.assertIn("vol_01", p1)
         self.assertIn("vol_02", p2)
-        with open(p1, "r", encoding="utf-8") as f:
+        with open(p1, encoding="utf-8") as f:
             self.assertIn("<h2>Vol. 1 Ch. 1 - Beginning</h2>", f.read())
 
         files = get_saved_chapter_files(self.test_dir)
@@ -205,7 +205,7 @@ class TestEpubBuilder(unittest.TestCase):
         # Verify pandoc_defaults.yaml was written in output directory
         defaults_file = os.path.join(self.test_dir, "pandoc_defaults.yaml")
         self.assertTrue(os.path.exists(defaults_file))
-        with open(defaults_file, "r", encoding="utf-8") as f:
+        with open(defaults_file, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("toc-depth: 2", content)
         self.assertIn("split-level: 2", content)
@@ -244,7 +244,7 @@ class TestEpubBuilder(unittest.TestCase):
         # Ensure no vol_XX subdirectories were created
         self.assertNotIn("vol_", p1)
         self.assertNotIn("vol_", p2)
-        with open(p1, "r", encoding="utf-8") as f:
+        with open(p1, encoding="utf-8") as f:
             f_content = f.read()
             self.assertIn("<h1>Ch. 1 - Flat Start</h1>", f_content)
             self.assertNotIn("<h2>", f_content)
@@ -263,7 +263,7 @@ class TestEpubBuilder(unittest.TestCase):
 
         defaults_file = os.path.join(flat_dir, "pandoc_defaults.yaml")
         self.assertTrue(os.path.exists(defaults_file))
-        with open(defaults_file, "r", encoding="utf-8") as f:
+        with open(defaults_file, encoding="utf-8") as f:
             defaults_content = f.read()
         self.assertIn("toc-depth: 1", defaults_content)
         self.assertIn("split-level: 1", defaults_content)
@@ -284,7 +284,7 @@ class TestEpubBuilder(unittest.TestCase):
             book_language="en",
         )
         self.assertTrue(os.path.exists(written))
-        with open(written, "r", encoding="utf-8") as f:
+        with open(written, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("to: epub3", content)
         self.assertIn("toc-depth: 2", content)
@@ -303,7 +303,7 @@ class TestEpubBuilder(unittest.TestCase):
             book_author="Author X",
             book_description="A thrilling tale of adventure\nand danger.",
         )
-        with open(written, "r", encoding="utf-8") as f:
+        with open(written, encoding="utf-8") as f:
             content = f.read()
         self.assertIn('description: "A thrilling tale of adventure and danger."', content)
 
@@ -346,9 +346,9 @@ class TestEpubBuilder(unittest.TestCase):
         self.assertTrue(os.path.exists(defaults_a))
         self.assertTrue(os.path.exists(defaults_b))
 
-        with open(defaults_a, "r", encoding="utf-8") as f:
+        with open(defaults_a, encoding="utf-8") as f:
             content_a = f.read()
-        with open(defaults_b, "r", encoding="utf-8") as f:
+        with open(defaults_b, encoding="utf-8") as f:
             content_b = f.read()
 
         # Novel A checks
@@ -372,7 +372,7 @@ class TestEpubBuilder(unittest.TestCase):
     def test_build_epub_auto_nests_defaults_when_output_dir_is_default(self):
         """When output_dir is default or None, build_epub auto-nests under output/<slug>/pandoc_defaults.yaml."""
         from unittest.mock import patch
-        import config
+
         ch1 = Chapter(1, "1 Start", "Chapter 1", "<p>Content</p>")
 
         with patch("config.OUTPUT_DIR", self.test_dir):
@@ -387,7 +387,7 @@ class TestEpubBuilder(unittest.TestCase):
 
         expected_defaults = os.path.join(self.test_dir, "my-great-novel", "pandoc_defaults.yaml")
         self.assertTrue(os.path.exists(expected_defaults))
-        with open(expected_defaults, "r", encoding="utf-8") as f:
+        with open(expected_defaults, encoding="utf-8") as f:
             content = f.read()
         self.assertIn('title: "My Great Novel"', content)
         self.assertIn("my-great-novel.epub", content)
@@ -411,7 +411,7 @@ class TestEpubBuilder(unittest.TestCase):
         modified = sanitize_saved_chapter_file(ch_path)
         self.assertTrue(modified)
 
-        with open(ch_path, "r", encoding="utf-8") as f:
+        with open(ch_path, encoding="utf-8") as f:
             cleaned = f.read()
 
         self.assertNotIn("Chapter 3: Now, I’m going to retaliate in kind.", cleaned)

@@ -13,7 +13,7 @@ import atexit
 import logging
 import os
 import time
-from typing import Any, Optional
+from typing import Any
 
 import requests
 
@@ -31,8 +31,8 @@ from royalroad.config import (
     MAX_RETRIES,
     REQUEST_DELAY,
     REQUEST_JITTER,
-    RETRY_BACKOFF,
     REQUEST_TIMEOUT,
+    RETRY_BACKOFF,
 )
 from royalroad.parser import parse_royalroad_url
 
@@ -44,7 +44,7 @@ _CHALLENGE_SIGNATURES = tuple(
 
 _playwright: Any = None
 _browser_context: Any = None
-_browser_is_headless: Optional[bool] = None
+_browser_is_headless: bool | None = None
 
 
 class RoyalRoadFetchError(RuntimeError):
@@ -55,7 +55,7 @@ class RoyalRoadFetchError(RuntimeError):
         message: str,
         *,
         url: str = "",
-        status_code: Optional[int] = None,
+        status_code: int | None = None,
     ) -> None:
         super().__init__(message)
         self.url = url
@@ -260,7 +260,7 @@ def _http_error_body(exc: requests.exceptions.HTTPError) -> str:
 def _fetch_requests_html(
     url: str,
     *,
-    session: Optional[requests.Session] = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
@@ -301,12 +301,12 @@ def _fetch_requests_html(
 def _fetch_html(
     url: str,
     *,
-    session: Optional[requests.Session] = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
     fallback: bool = False,
-    headless: Optional[bool] = None,
+    headless: bool | None = None,
 ) -> str:
     """Fetch Royal Road HTML, optionally retrying challenges in Playwright."""
     try:
@@ -317,7 +317,7 @@ def _fetch_html(
             max_retries=max_retries,
             retry_backoff=retry_backoff,
         )
-    except RoyalRoadChallengeError as exc:
+    except RoyalRoadChallengeError:
         if not fallback:
             raise
 
@@ -340,12 +340,12 @@ def _fetch_html(
 def fetch_fiction_page(
     url: str,
     *,
-    session: Optional[requests.Session] = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
     fallback: bool = False,
-    headless: Optional[bool] = None,
+    headless: bool | None = None,
 ) -> str:
     """Fetch a Royal Road fiction page and return its HTML.
 
@@ -373,12 +373,12 @@ def fetch_fiction_page(
 def fetch_chapter_page(
     url: str,
     *,
-    session: Optional[requests.Session] = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
     fallback: bool = False,
-    headless: Optional[bool] = None,
+    headless: bool | None = None,
 ) -> str:
     """Fetch a Royal Road chapter page and return its HTML.
 
@@ -405,8 +405,8 @@ def fetch_chapter_page(
 
 def resolve_pacing(
     fast_mode: bool = False,
-    delay: Optional[float] = None,
-    jitter: Optional[float] = None,
+    delay: float | None = None,
+    jitter: float | None = None,
 ) -> tuple[float, float]:
     """Resolve Royal Road chapter-loop delay/jitter values.
 
@@ -428,8 +428,8 @@ def resolve_pacing(
 
 def wait_between_chapter_requests(
     fast_mode: bool = False,
-    delay: Optional[float] = None,
-    jitter: Optional[float] = None,
+    delay: float | None = None,
+    jitter: float | None = None,
 ) -> float:
     """Pause between Royal Road chapter fetches using shared jitter handling.
 

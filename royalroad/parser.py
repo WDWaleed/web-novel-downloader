@@ -11,7 +11,6 @@ import json
 import re
 from dataclasses import dataclass, replace
 from html import escape
-from typing import Optional
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
@@ -157,7 +156,7 @@ class RoyalRoadChapterNavigation:
         return bool(self.next_url)
 
 
-def parse_royalroad_url(url: str) -> Optional[RoyalRoadUrlRef]:
+def parse_royalroad_url(url: str) -> RoyalRoadUrlRef | None:
     """Parse a Royal Road fiction or chapter URL into stable identifiers.
 
     Accepts absolute URLs (with or without ``www``), protocol-relative URLs,

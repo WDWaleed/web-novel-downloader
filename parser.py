@@ -7,7 +7,6 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Optional, Sequence, Union
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
@@ -182,18 +181,18 @@ class Chapter:
     body_html: str
     display_title: str
     ordinal: int
-    next_url: Optional[str] = None
+    next_url: str | None = None
 
     def __init__(
         self,
         *args,
-        meta: Optional[ChapterMeta] = None,
+        meta: ChapterMeta | None = None,
         body_html: str = "",
         display_title: str = "",
         ordinal: int = 1,
-        number: Optional[int] = None,
+        number: int | None = None,
         raw_title: str = "",
-        next_url: Optional[str] = None,
+        next_url: str | None = None,
     ):
         if args:
             # Handle positional arguments: (number, raw_title, display_title, body_html, [next_url])
@@ -304,7 +303,7 @@ def parse_chapter_list(
     chapters: list[ChapterMeta] = []
 
     for a in soup.select("a.chapter"):
-        href = a.get("href", "").strip()
+        href = str(a.get("href") or "").strip()
         ch_id_match = re.search(r"/book/chapter/(\d+)", href)
         if not ch_id_match:
             continue
@@ -367,7 +366,7 @@ def parse_novel_info(
     if not title:
         og_title = soup.select_one('meta[property="og:title"]')
         if og_title and og_title.get("content"):
-            title = og_title["content"].strip()
+            title = str(og_title["content"]).strip()
     if not title and soup.title:
         title_str = soup.title.get_text(strip=True)
         title_str = re.sub(r"^[^\w\s]+\s*", "", title_str)
@@ -393,12 +392,14 @@ def parse_novel_info(
     first_chapter_id = ""
     read_btn = soup.select_one("a.read-btn")
     if read_btn and read_btn.get("href"):
-        m_ch = re.search(r"/book/chapter/(\d+)", read_btn["href"])
+        m_ch = re.search(r"/book/chapter/(\d+)", str(read_btn["href"]))
         if m_ch:
             first_chapter_id = m_ch.group(1)
     if not first_chapter_id:
         for a in soup.select("a[href*='/book/chapter/']"):
-            m_ch = re.search(r"/book/chapter/(\d+)", a.get("href", ""))
+            m_ch = re.search(
+                r"/book/chapter/(\d+)", str(a.get("href") or "")
+            )
             if m_ch:
                 first_chapter_id = m_ch.group(1)
                 break
@@ -407,17 +408,19 @@ def parse_novel_info(
     cover_url = ""
     poster_img = soup.select_one(".poster img")
     if poster_img:
-        cover_url = poster_img.get("src") or poster_img.get("data-src") or ""
+        cover_url = str(
+            poster_img.get("src") or poster_img.get("data-src") or ""
+        )
     if not cover_url:
         page_panel = soup.select_one(".page-panel")
         if page_panel and page_panel.get("style"):
-            m_bg = re.search(r'url\((.*?)\)', page_panel["style"])
+            m_bg = re.search(r'url\((.*?)\)', str(page_panel["style"]))
             if m_bg:
                 cover_url = m_bg.group(1).strip("\"' ")
     if not cover_url:
         og_img = soup.select_one('meta[property="og:image"]')
         if og_img and og_img.get("content"):
-            cover_url = og_img["content"].strip()
+            cover_url = str(og_img["content"]).strip()
     if cover_url:
         cover_url = urljoin(base_url, cover_url)
 
@@ -522,7 +525,7 @@ def _normalize_header_str(s: str) -> str:
 
 def is_redundant_header_paragraph(
     text: str,
-    meta: Optional[ChapterMeta] = None,
+    meta: ChapterMeta | None = None,
 ) -> bool:
     """
     Determine if a paragraph at the beginning of a chapter is redundant metadata
@@ -596,7 +599,7 @@ def is_redundant_header_paragraph(
 
 def clean_chapter_content(
     content_html: str,
-    meta: Optional[ChapterMeta] = None,
+    meta: ChapterMeta | None = None,
 ) -> str:
     """
     Clean the HTML content returned by the read-chapter API:
@@ -687,7 +690,7 @@ def parse_chapter(
     content_html: str,
     meta: ChapterMeta,
     ordinal: int,
-    next_url: Optional[str] = None,
+    next_url: str | None = None,
 ) -> Chapter:
     """
     Parse chapter content HTML and construct a Chapter instance.

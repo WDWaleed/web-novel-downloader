@@ -28,11 +28,13 @@ from scraper import fetch_chapter_index, filter_chapters
 
 # Ensure UTF-8 output on Windows
 if sys.platform == "win32":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
 
 console = Console(highlight=False)
 logger = logging.getLogger("watermark_verifier")
@@ -120,7 +122,9 @@ def find_watermark_diffs(raw_paras: list[str], cleaned_html: str) -> list[dict]:
                     }
                 )
         elif tag == "replace":
-            for r_p, c_p in zip(raw_paras[i1:i2], clean_paras[j1:j2]):
+            for r_p, c_p in zip(
+                raw_paras[i1:i2], clean_paras[j1:j2], strict=False
+            ):
                 if r_p != c_p:
                     diffs.append(
                         {
@@ -161,7 +165,7 @@ def run_watermark_audit(start_ch: int = 1, count: int = 0) -> list[dict]:
     for idx, meta in enumerate(target_chapters, start=start_ch):
         cache_file = os.path.join(CACHE_DIR, f"ch_{meta.chapter_id}.json")
         if os.path.exists(cache_file):
-            with open(cache_file, "r", encoding="utf-8") as f:
+            with open(cache_file, encoding="utf-8") as f:
                 data = json.load(f)
         else:
             if idx % 25 == 0 or idx == start_ch or idx == end_ch:

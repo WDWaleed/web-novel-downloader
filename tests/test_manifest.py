@@ -130,7 +130,7 @@ class TestManifestFile(ManifestTestCase):
             with self.assertRaises(OSError):
                 atomic_write_text(target, "replacement")
 
-        with open(target, "r", encoding="utf-8") as handle:
+        with open(target, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "original")
         self.assertFalse(
             [name for name in os.listdir(self.novel_dir) if name.endswith(".tmp")]

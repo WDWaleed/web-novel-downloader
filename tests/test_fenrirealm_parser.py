@@ -4,10 +4,11 @@ Uses captured fixture HTML — no network or browser needed.
 """
 
 import unittest
+
 from fenrirealm.parser import (
+    is_end_of_series,
     parse_fenrirealm_chapter,
     parse_fenrirealm_series_info,
-    is_end_of_series,
 )
 
 SAMPLE_CHAPTER_HTML = """

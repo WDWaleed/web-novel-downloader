@@ -25,8 +25,7 @@ import tempfile
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +41,7 @@ _HASH_CHUNK_SIZE = 1024 * 1024
 
 def utc_now() -> str:
     """Return a stable, timezone-aware ISO-8601 timestamp."""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def sha256_file(path: str) -> str:
@@ -118,7 +117,7 @@ class ChapterRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping) -> "ChapterRecord":
+    def from_dict(cls, data: Mapping) -> ChapterRecord:
         return cls(
             chapter_id=str(data.get("chapter_id", "")),
             ordinal=int(data.get("ordinal", 0) or 0),
@@ -149,7 +148,7 @@ class NovelManifest:
     updated_at: str = field(default_factory=utc_now)
     chapters: dict[str, ChapterRecord] = field(default_factory=dict)
 
-    def get_chapter(self, chapter_id: str) -> Optional[ChapterRecord]:
+    def get_chapter(self, chapter_id: str) -> ChapterRecord | None:
         return self.chapters.get(str(chapter_id))
 
     def upsert(self, record: ChapterRecord) -> ChapterRecord:
@@ -175,7 +174,7 @@ class NovelManifest:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping) -> "NovelManifest":
+    def from_dict(cls, data: Mapping) -> NovelManifest:
         if not isinstance(data, Mapping):
             raise ValueError("manifest root must be a JSON object")
 
@@ -236,7 +235,7 @@ def save_manifest(manifest: NovelManifest, novel_dir: str) -> str:
     return path
 
 
-def load_manifest(novel_dir: str) -> Optional[NovelManifest]:
+def load_manifest(novel_dir: str) -> NovelManifest | None:
     """Load a manifest, returning ``None`` when absent or unreadable.
 
     A corrupt manifest is treated as absent so a damaged JSON file cannot stop
@@ -248,7 +247,7 @@ def load_manifest(novel_dir: str) -> Optional[NovelManifest]:
         return None
 
     try:
-        with open(path, "r", encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
         return NovelManifest.from_dict(data)
     except (OSError, ValueError, TypeError) as exc:
@@ -341,7 +340,7 @@ class ManifestStore:
             return False
         return True
 
-    def cached_path(self, chapter_id: str) -> Optional[str]:
+    def cached_path(self, chapter_id: str) -> str | None:
         """Return the absolute path of a valid cached chapter, if any."""
         if not self.is_complete(chapter_id):
             return None

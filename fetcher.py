@@ -7,7 +7,7 @@ import logging
 import os
 import random
 import time
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -26,7 +26,7 @@ from config import (
 
 logger = logging.getLogger(__name__)
 
-_default_session: Optional[requests.Session] = None
+_default_session: requests.Session | None = None
 
 
 def get_default_session() -> requests.Session:
@@ -53,9 +53,9 @@ def sleep_with_jitter(base_delay: float = REQUEST_DELAY, jitter: float = REQUEST
 
 def _get_with_retry(
     url: str,
-    params: Optional[dict[str, Any]] = None,
-    headers: Optional[dict[str, str]] = None,
-    session: Optional[requests.Session] = None,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
@@ -118,9 +118,9 @@ def _get_with_retry(
 
 def fetch_page(
     url: str,
-    params: Optional[dict[str, Any]] = None,
-    headers: Optional[dict[str, str]] = None,
-    session: Optional[requests.Session] = None,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
@@ -142,9 +142,9 @@ def fetch_page(
 
 def fetch_json(
     url: str,
-    params: Optional[dict[str, Any]] = None,
-    headers: Optional[dict[str, str]] = None,
-    session: Optional[requests.Session] = None,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
@@ -173,7 +173,7 @@ def _fetch_cover_with_browser_context(
     cover_url: str,
     browser_context: Any,
     timeout: int,
-) -> Optional[tuple[bytes, str]]:
+) -> tuple[bytes, str] | None:
     """Fetch cover bytes through an active Playwright browser context.
 
     Returns ``(body, content_type)`` on success. HTML challenge responses and
@@ -196,13 +196,13 @@ def _fetch_cover_with_browser_context(
 def download_cover_image(
     cover_url: str,
     dest_dir: str,
-    session: Optional[requests.Session] = None,
+    session: requests.Session | None = None,
     timeout: int = REQUEST_TIMEOUT,
     max_retries: int = MAX_RETRIES,
     retry_backoff: float = RETRY_BACKOFF,
     force: bool = False,
     browser_context: Any = None,
-) -> Optional[str]:
+) -> str | None:
     """
     Download novel cover image and save it into dest_dir (e.g. output/<slug>/cover.jpg).
 
@@ -263,7 +263,7 @@ def download_cover_image(
         "User-Agent": USER_AGENT,
     }
 
-    content_bytes: Optional[bytes] = None
+    content_bytes: bytes | None = None
     content_type: str = ""
     needs_browser_fallback = False
 

@@ -97,6 +97,17 @@ pip install -r requirements.txt
 playwright install chromium
 ```
 
+### 3. Quality Gate (Contributors)
+
+Install the dev tools and run the full offline gate with one command:
+
+```powershell
+pip install -r requirements-dev.txt
+python scripts/quality_gate.py
+```
+
+The gate runs `compileall`, `ruff check .`, `mypy .`, and `unittest`. CI runs the same checks on Windows and Ubuntu with Python 3.13. Playwright browsers are not installed in CI, and the default test suite makes no live site or browser requests.
+
 ---
 
 ## 🛠️ Usage

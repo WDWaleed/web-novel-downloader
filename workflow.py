@@ -8,7 +8,6 @@ unsupported combination fails fast instead of after a partial download.
 from __future__ import annotations
 
 import os
-from typing import Optional
 
 import config
 from epub_builder import get_saved_chapter_files
@@ -77,7 +76,7 @@ def detect_explicit_capabilities(argv: list[str]) -> frozenset[str]:
     return frozenset(found)
 
 
-def parse_volume_filter(raw: Optional[str]) -> Optional[set[int]]:
+def parse_volume_filter(raw: str | None) -> set[int] | None:
     """Parse ``--volumes`` into positive integers, rejecting invalid tokens."""
     if raw is None:
         return None
@@ -116,7 +115,9 @@ def validate_workflow(args) -> None:
     if getattr(args, "volumes", None) and not capabilities["volumes"]:
         raise ValueError(f"--volumes is not supported for source {source!r}.")
 
-    explicit = getattr(args, "explicit_capabilities", frozenset())
+    explicit: frozenset[str] = getattr(
+        args, "explicit_capabilities", frozenset()
+    )
     if "free_only" in explicit and not capabilities["free_only"]:
         raise ValueError(
             f"--include-locked is not supported for source {source!r}; "
@@ -164,7 +165,7 @@ def validate_workflow(args) -> None:
             )
 
 
-def find_existing_cover(output_dir: str) -> Optional[str]:
+def find_existing_cover(output_dir: str) -> str | None:
     """Return an existing cover file in ``output_dir`` if one is present."""
     for candidate in _COVER_CANDIDATES:
         path = os.path.join(output_dir, candidate)
@@ -180,7 +181,7 @@ def prepare_library(
     default_slug: str,
     default_title: str = "",
     default_author: str = "",
-) -> Optional[NovelManifest]:
+) -> NovelManifest | None:
     """Resolve a build-only output directory and fill metadata without network.
 
     Metadata priority: explicit CLI values, then the existing manifest, then

@@ -11,3 +11,25 @@ dependencies = [
     "rich>=13.0.0",
     "scalene>=2.4.0",
 ]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# The formatter is not part of the gate yet; E501 would rewrite most of the
+# existing adapters in one unrelated change.
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.13"
+ignore_missing_imports = true
+explicit_package_bases = true
+mypy_path = "."
+exclude = ["^docs/", "^\\.venv/"]
+
+[[tool.mypy.overrides]]
+module = ["bs4.*", "playwright.*", "playwright_stealth.*", "pypandoc.*", "scalene.*"]
+ignore_missing_imports = true

@@ -13,7 +13,6 @@ import argparse
 import logging
 import os
 import sys
-from typing import Optional
 
 # Match the other source orchestrators: Rich spinners use box-drawing and
 # braille glyphs that cp1252 consoles cannot encode.
@@ -85,7 +84,7 @@ def fetch_royalroad_details(
     url: str,
     *,
     fallback: bool = False,
-    headless: Optional[bool] = None,
+    headless: bool | None = None,
 ) -> tuple[RoyalRoadNovelInfo, list[RoyalRoadChapterMeta]]:
     """Fetch a fiction page and parse its metadata and reading-order TOC.
 
@@ -130,7 +129,7 @@ def _is_chapter_cached(
     chapters_dir: str,
     *,
     chapter_id: str = "",
-    manifest: Optional[ManifestStore] = None,
+    manifest: ManifestStore | None = None,
 ) -> bool:
     """Return True when a chapter is cached and still matches its manifest record."""
     if manifest is not None:
@@ -160,7 +159,7 @@ def _resolve_metadata(
 
 def _resolve_cover(
     args: argparse.Namespace, info: RoyalRoadNovelInfo
-) -> Optional[str]:
+) -> str | None:
     """Resolve an explicit cover or download the parsed fiction cover."""
     explicit_cover = getattr(args, "cover", None)
     if explicit_cover:
@@ -186,7 +185,7 @@ def _resolve_cover(
 
 def _to_shared_chapter(
     chapter: RoyalRoadChapter,
-    navigation: Optional[RoyalRoadChapterNavigation],
+    navigation: RoyalRoadChapterNavigation | None,
 ) -> SharedChapter:
     """Adapt a parsed Royal Road chapter to the shared save/EPUB chapter type."""
     meta = chapter.meta
@@ -233,8 +232,8 @@ def _compile_epub(
     chapters_dir: str,
     selected_files: list[str],
     lang: str,
-    cover_image_path: Optional[str],
-    description: Optional[str],
+    cover_image_path: str | None,
+    description: str | None,
 ) -> None:
     """Compile the EPUB for the resolved scope and print the result panel."""
     if getattr(args, "no_epub", False):
@@ -292,7 +291,7 @@ def _compile_epub(
 
 def build_royalroad_info_table(
     info: RoyalRoadNovelInfo,
-    chapters: Optional[list[RoyalRoadChapterMeta]] = None,
+    chapters: list[RoyalRoadChapterMeta] | None = None,
 ) -> Table:
     """Build the metadata table used by ``--info``."""
     table = Table(title="Royal Road Fiction Info", show_header=False)
@@ -337,7 +336,7 @@ def _royalroad_command_hints(info: RoyalRoadNovelInfo) -> str:
 
 def display_royalroad_info(
     info: RoyalRoadNovelInfo,
-    chapters: Optional[list[RoyalRoadChapterMeta]] = None,
+    chapters: list[RoyalRoadChapterMeta] | None = None,
 ) -> None:
     """Render fiction metadata, chapter count, and command hints."""
     console.print()
@@ -364,7 +363,7 @@ def display_royalroad_info(
 
 def display_royalroad_chapter_list(
     chapters: list[RoyalRoadChapterMeta],
-    info: Optional[RoyalRoadNovelInfo] = None,
+    info: RoyalRoadNovelInfo | None = None,
 ) -> None:
     """Render the table used by ``--list-only``."""
     title = f"Chapter Index ({len(chapters)} chapters)"
@@ -377,7 +376,7 @@ def display_royalroad_info_flow(
     url: str,
     *,
     fallback: bool = False,
-    headless: Optional[bool] = None,
+    headless: bool | None = None,
 ) -> None:
     """Fetch and display Royal Road fiction metadata without downloading."""
     with console.status(

@@ -4,29 +4,28 @@ Uses a persistent browser profile to store verification state and cookies.
 """
 
 from __future__ import annotations
+
 import logging
 import os
 import time
-from typing import Optional
+from typing import Any
 
-from playwright.sync_api import sync_playwright, Page, BrowserContext, Playwright
+from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
 
 from fenrirealm.config import (
-    HEADLESS,
-    BROWSER_TIMEOUT,
-    CF_WAIT_SELECTOR,
-    SELECTOR_CONTENT,
-    USER_DATA_DIR,
-    REQUEST_DELAY,
-    REQUEST_JITTER,
     FAST_DELAY,
     FAST_JITTER,
+    HEADLESS,
+    REQUEST_DELAY,
+    REQUEST_JITTER,
+    SELECTOR_CONTENT,
+    USER_DATA_DIR,
 )
 
 logger = logging.getLogger(__name__)
 
-_playwright: Optional[Playwright] = None
-_context: Optional[BrowserContext] = None
+_playwright: Playwright | None = None
+_context: BrowserContext | None = None
 _is_headless: bool = HEADLESS
 
 
@@ -39,7 +38,7 @@ def _get_context() -> BrowserContext:
 
         os.makedirs(USER_DATA_DIR, exist_ok=True)
 
-        launch_kwargs = {
+        launch_kwargs: dict[str, Any] = {
             "user_data_dir": USER_DATA_DIR,
             "headless": _is_headless,
             "viewport": {"width": 1280, "height": 900},
@@ -60,15 +59,15 @@ def _get_context() -> BrowserContext:
     return _context
 
 
-def get_active_context() -> Optional[BrowserContext]:
+def get_active_context() -> BrowserContext | None:
     """Return the persistent Fenrir Realm browser context, if one is open."""
     return _context
 
 
 def resolve_pacing(
     fast_mode: bool = False,
-    delay: Optional[float] = None,
-    jitter: Optional[float] = None,
+    delay: float | None = None,
+    jitter: float | None = None,
 ) -> tuple[float, float]:
     """Resolve Fenrir Realm chapter-loop delay/jitter values.
 

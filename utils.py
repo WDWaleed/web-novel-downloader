@@ -5,15 +5,13 @@ scraper.py and fenrirealm/scraper.py.
 """
 
 from __future__ import annotations
+
 import os
 import re
 import unicodedata
-from typing import Optional
-
-from fetcher import download_cover_image
 
 
-def detect_source(url: Optional[str] = None, default: str = "novelight") -> str:
+def detect_source(url: str | None = None, default: str = "novelight") -> str:
     """Detect platform source from a URL.
 
     Args:
@@ -56,9 +54,9 @@ def slugify(text: str) -> str:
 
 
 def extract_novel_slug(
-    url: Optional[str] = None,
-    title: Optional[str] = None,
-    default_slug: Optional[str] = None,
+    url: str | None = None,
+    title: str | None = None,
+    default_slug: str | None = None,
 ) -> str:
     """Extract or derive a filesystem-friendly novel slug.
 
@@ -98,9 +96,9 @@ def extract_novel_slug(
 
 
 def resolve_output_dir(
-    output_dir: Optional[str],
+    output_dir: str | None,
     slug: str,
-    base_default: Optional[str] = None,
+    base_default: str | None = None,
 ) -> str:
     """Resolve the final per-novel output directory.
 

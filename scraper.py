@@ -10,9 +10,8 @@ import logging
 import os
 import sys
 from collections import defaultdict
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
-from rich import print as rprint
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.panel import Panel
@@ -38,7 +37,6 @@ from epub_builder import (
 from fetcher import download_cover_image, fetch_json, fetch_page, sleep_with_jitter
 from manifest import ChapterLocation, ManifestStore
 from parser import (
-    Chapter,
     ChapterMeta,
     NovelInfo,
     is_chapter_content_empty,
@@ -172,7 +170,7 @@ def fetch_novel_details(
     return info, chapters
 
 
-def display_novel_info(info: NovelInfo, chapters: Optional[list[ChapterMeta]] = None) -> None:
+def display_novel_info(info: NovelInfo, chapters: list[ChapterMeta] | None = None) -> None:
     """Render rich terminal view of novel details and chapter availability."""
     console.print()
     console.print(
@@ -362,7 +360,7 @@ def display_novel_info_flow(
     url_or_slug: str,
     *,
     rr_fallback: bool = False,
-    rr_headless: Optional[bool] = None,
+    rr_headless: bool | None = None,
 ) -> None:
     """Fetch and display novel details with rich progress spinner.
 
@@ -400,7 +398,7 @@ def display_novel_info_flow(
 def filter_chapters(
     chapters: list[ChapterMeta],
     free_only: bool = True,
-    volumes: Optional[set[int]] = None,
+    volumes: set[int] | None = None,
     start_chapter: int = 1,
     max_chapters: int = 0,
 ) -> list[ChapterMeta]:
@@ -427,7 +425,7 @@ def is_chapter_downloaded(
     meta: ChapterMeta,
     ordinal: int,
     chapters_dir: str,
-    manifest: Optional[ManifestStore] = None,
+    manifest: ManifestStore | None = None,
 ) -> bool:
     """Check whether a chapter is already saved and still matches its record.
 
@@ -449,7 +447,7 @@ def is_chapter_downloaded(
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
-def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Configure and parse command-line arguments."""
     parser = argparse.ArgumentParser(
         description="WNDownloader -> EPUB",
@@ -844,8 +842,8 @@ def scrape_novel(args: argparse.Namespace) -> None:
         return
 
     selected_files: list[str] = []
-    novel_description: Optional[str] = None
-    cover_image_path: Optional[str] = getattr(args, "cover", None)
+    novel_description: str | None = None
+    cover_image_path: str | None = getattr(args, "cover", None)
     chapters_dir = ""
     has_volumes = False
     custom_book_id = str(args.book_id) != str(config.BOOK_ID)
@@ -889,7 +887,7 @@ def scrape_novel(args: argparse.Namespace) -> None:
             if not custom_book_id
             else f"{config.BASE_URL}/book/{args.book_id}"
         )
-        novel_cover_url: Optional[str] = None
+        novel_cover_url: str | None = None
         if getattr(args, "url", None):
             with console.status("[bold cyan]Fetching novel details from URL...[/bold cyan]", spinner="dots"):
                 info, _ = fetch_novel_details(args.url)

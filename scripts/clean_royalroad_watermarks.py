@@ -27,7 +27,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from royalroad.parser import parse_royalroad_url, strip_royalroad_watermarks
+from royalroad.parser import (  # noqa: E402
+    parse_royalroad_url,
+    strip_royalroad_watermarks,
+)
 
 
 def find_fiction_url(chapter_files: list[Path]) -> str:
