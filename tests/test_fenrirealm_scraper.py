@@ -106,12 +106,12 @@ class FenrirScrapeTestCase(unittest.TestCase):
             chapter_number = int(url.rstrip("/").rsplit("/", 1)[-1])
             return html_by_chapter[chapter_number]
 
-        captured_rows = {}
+        captured_chapters = {}
         original_table = fenrir_scraper._build_summary_table
 
-        def capture_table(rows):
-            captured_rows["rows"] = [dict(row) for row in rows]
-            return original_table(rows)
+        def capture_table(chapters):
+            captured_chapters["chapters"] = list(chapters)
+            return original_table(chapters)
 
         with ExitStack() as stack:
             mock_fetch = stack.enter_context(
@@ -145,7 +145,7 @@ class FenrirScrapeTestCase(unittest.TestCase):
                 )
             fenrir_scraper.scrape_fenrirealm(args)
 
-        return captured_rows.get("rows", []), mock_fetch, mock_sleep
+        return captured_chapters.get("chapters", []), mock_fetch, mock_sleep
 
 
 class TestFenrirGapHandling(FenrirScrapeTestCase):
@@ -164,11 +164,11 @@ class TestFenrirGapHandling(FenrirScrapeTestCase):
         self.assertFalse(os.path.isfile(self.chapter_path(2)))
         self.assertTrue(os.path.isfile(self.chapter_path(3)))
         self.assertEqual(
-            [(row["chapter_number"], row["status"]) for row in rows],
+            [(chapter.chapter_number, chapter.status.value) for chapter in rows],
             [
-                (1, fenrir_scraper.STATUS_SAVED),
-                (2, fenrir_scraper.STATUS_GAP),
-                (3, fenrir_scraper.STATUS_SAVED),
+                ("1", "saved"),
+                ("2", "gap"),
+                ("3", "saved"),
             ],
         )
         self.assertEqual(mock_fetch.call_count, 3)
@@ -186,8 +186,8 @@ class TestFenrirGapHandling(FenrirScrapeTestCase):
         self.assertFalse(os.path.isfile(self.chapter_path(1)))
         self.assertTrue(os.path.isfile(self.chapter_path(2)))
         self.assertEqual(
-            [row["status"] for row in rows],
-            [fenrir_scraper.STATUS_GAP, fenrir_scraper.STATUS_SAVED],
+            [chapter.status.value for chapter in rows],
+            ["gap", "saved"],
         )
         self.assertEqual(mock_fetch.call_count, 2)
 
@@ -202,8 +202,8 @@ class TestFenrirGapHandling(FenrirScrapeTestCase):
         self.assertTrue(os.path.isfile(self.chapter_path(1)))
         self.assertFalse(os.path.isfile(self.chapter_path(2)))
         self.assertEqual(
-            [row["status"] for row in rows],
-            [fenrir_scraper.STATUS_SAVED],
+            [chapter.status.value for chapter in rows],
+            ["saved"],
         )
         self.assertEqual(mock_fetch.call_count, 2)
 
@@ -230,8 +230,8 @@ class TestFenrirErrorContainment(FenrirScrapeTestCase):
         self.assertFalse(os.path.isfile(self.chapter_path(1)))
         self.assertTrue(os.path.isfile(self.chapter_path(2)))
         self.assertEqual(
-            [row["status"] for row in rows],
-            [fenrir_scraper.STATUS_ERROR, fenrir_scraper.STATUS_SAVED],
+            [chapter.status.value for chapter in rows],
+            ["error", "saved"],
         )
         self.assertEqual(mock_fetch.call_count, 2)
 
@@ -256,8 +256,8 @@ class TestFenrirErrorContainment(FenrirScrapeTestCase):
         self.assertFalse(os.path.isfile(self.chapter_path(1)))
         self.assertTrue(os.path.isfile(self.chapter_path(2)))
         self.assertEqual(
-            [row["status"] for row in rows],
-            [fenrir_scraper.STATUS_ERROR, fenrir_scraper.STATUS_SAVED],
+            [chapter.status.value for chapter in rows],
+            ["error", "saved"],
         )
         self.assertEqual(mock_fetch.call_count, 2)
 

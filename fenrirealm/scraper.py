@@ -55,6 +55,7 @@ from fenrirealm.fetcher import (
 from fenrirealm.parser import is_end_of_series, parse_fenrirealm_chapter
 from fetcher import download_cover_image, sleep_with_jitter  # reuse existing rate-limiter
 from manifest import ManifestStore
+from results import ChapterResult, DownloadStatus, RunReport, render_status
 from utils import extract_novel_slug, resolve_output_dir, slugify
 from workflow import (
     prepare_library,
@@ -67,14 +68,8 @@ logger = logging.getLogger(__name__)
 
 MAX_GAP = 3  # Consecutive missing chapters before stopping
 
-STATUS_CACHED   = "[dim]Cached[/dim]"
-STATUS_SAVED    = "[green]Saved[/green]"
-STATUS_EMPTY    = "[yellow]Empty[/yellow]"
-STATUS_ERROR    = "[red]Error[/red]"
-STATUS_GAP      = "[yellow]Gap[/yellow]"
 
-
-def _build_summary_table(rows: list[dict]) -> Table:
+def _build_summary_table(chapters: list[ChapterResult]) -> Table:
     """Build a Rich Table summarising scraped chapters."""
     table = Table(
         title="Fenrir Realm Chapter Download Summary",
@@ -88,12 +83,12 @@ def _build_summary_table(rows: list[dict]) -> Table:
     table.add_column("Ch", style="blue", justify="right", no_wrap=True)
     table.add_column("Title", style="white", justify="left", max_width=50)
     table.add_column("Status", style="bold", justify="center", no_wrap=True)
-    for r in rows:
+    for chapter in chapters:
         table.add_row(
-            str(r["ordinal"]),
-            str(r["chapter_number"]),
-            r["title"],
-            r["status"],
+            str(chapter.ordinal),
+            chapter.chapter_number or "-",
+            chapter.title,
+            render_status(chapter.status),
         )
     return table
 
@@ -301,7 +296,7 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
     chapter_number = start_ch
     fetched = 0
     consecutive_misses = 0
-    rows: list[dict] = []
+    report = RunReport(source="fenrirealm")
     selected_files: list[str] = []
     interrupted = False
 
@@ -338,12 +333,17 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                     cached_path = manifest.cached_path(str(chapter_number))
                     if cached_path:
                         selected_files.append(cached_path)
-                    rows.append({
-                        "ordinal": chapter_number,
-                        "chapter_number": chapter_number,
-                        "title": f"Ch. {chapter_number}",
-                        "status": STATUS_CACHED,
-                    })
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=str(chapter_number),
+                            ordinal=chapter_number,
+                            volume=0,
+                            chapter_number=str(chapter_number),
+                            title=f"Ch. {chapter_number}",
+                            status=DownloadStatus.CACHED,
+                            path=cached_path,
+                        )
+                    )
                     chapter_number += 1
                     fetched += 1
                     consecutive_misses = 0
@@ -373,12 +373,16 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                             consecutive_misses,
                             MAX_GAP,
                         )
-                        rows.append({
-                            "ordinal": chapter_number,
-                            "chapter_number": chapter_number,
-                            "title": f"Ch. {chapter_number}",
-                            "status": STATUS_GAP,
-                        })
+                        report.chapters.append(
+                            ChapterResult(
+                                chapter_id=str(chapter_number),
+                                ordinal=chapter_number,
+                                volume=0,
+                                chapter_number=str(chapter_number),
+                                title=f"Ch. {chapter_number}",
+                                status=DownloadStatus.GAP,
+                            )
+                        )
                         if consecutive_misses >= MAX_GAP:
                             logger.warning("Max gap reached. Stopping.")
                             break
@@ -394,12 +398,16 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                             url,
                         )
                         consecutive_misses += 1
-                        rows.append({
-                            "ordinal": chapter_number,
-                            "chapter_number": chapter_number,
-                            "title": chapter.display_title,
-                            "status": STATUS_EMPTY,
-                        })
+                        report.chapters.append(
+                            ChapterResult(
+                                chapter_id=str(chapter_number),
+                                ordinal=chapter_number,
+                                volume=0,
+                                chapter_number=str(chapter_number),
+                                title=chapter.display_title,
+                                status=DownloadStatus.EMPTY,
+                            )
+                        )
                         if consecutive_misses >= MAX_GAP:
                             logger.warning("Too many empty chapters. Stopping.")
                             break
@@ -418,12 +426,17 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                         manifest=manifest,
                     )
                     selected_files.append(saved_path)
-                    rows.append({
-                        "ordinal": chapter_number,
-                        "chapter_number": chapter_number,
-                        "title": chapter.display_title,
-                        "status": STATUS_SAVED,
-                    })
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=str(chapter_number),
+                            ordinal=chapter_number,
+                            volume=0,
+                            chapter_number=str(chapter_number),
+                            title=chapter.display_title,
+                            status=DownloadStatus.SAVED,
+                            path=saved_path,
+                        )
+                    )
                     fetched += 1
                     chapter_number += 1
                     progress.advance(task_id)
@@ -434,12 +447,17 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                         url,
                         exc,
                     )
-                    rows.append({
-                        "ordinal": chapter_number,
-                        "chapter_number": chapter_number,
-                        "title": f"Ch. {chapter_number}",
-                        "status": STATUS_ERROR,
-                    })
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=str(chapter_number),
+                            ordinal=chapter_number,
+                            volume=0,
+                            chapter_number=str(chapter_number),
+                            title=f"Ch. {chapter_number}",
+                            status=DownloadStatus.ERROR,
+                            error=str(exc),
+                        )
+                    )
                     consecutive_misses += 1
                     if consecutive_misses >= MAX_GAP:
                         logger.warning("Too many consecutive errors. Stopping.")
@@ -461,9 +479,9 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
     if interrupted:
         logger.info("Proceeding to compile EPUB with chapters downloaded so far...")
 
-    if rows:
+    if report.chapters:
         console.print()
-        console.print(_build_summary_table(rows))
+        console.print(_build_summary_table(report.chapters))
 
     # EPUB phase (reuses existing pipeline)
     _compile_epub(

@@ -44,6 +44,7 @@ from parser import (
     parse_chapter_list,
     parse_novel_info,
 )
+from results import ChapterResult, DownloadStatus, RunReport, render_status
 from utils import detect_source, extract_novel_slug, resolve_output_dir, slugify
 from workflow import (
     detect_explicit_capabilities,
@@ -67,15 +68,6 @@ if sys.platform == "win32":
 
 console = Console(highlight=False)
 logger = logging.getLogger("wndownloader")
-
-# Terminal-safe status strings
-STATUS_CACHED   = "[dim]Cached[/dim]"
-STATUS_FETCHING = "[yellow]Fetching[/yellow]"
-STATUS_SAVED    = "[green]Saved[/green]"
-STATUS_LOCKED   = "[red]Locked[/red]"
-STATUS_EMPTY    = "[yellow]Empty[/yellow]"
-STATUS_ERROR    = "[red]Error[/red]"
-
 
 def fetch_chapter_index(
     book_id: str = config.BOOK_ID,
@@ -764,7 +756,7 @@ def _build_index_table(chapters: list[ChapterMeta], title: str = "Chapter List")
     return table
 
 
-def _build_chapter_table(rows: list[dict]) -> Table:
+def _build_chapter_table(chapters: list[ChapterResult]) -> Table:
     """Build a Rich Table summarising scraped chapters."""
     table = Table(
         title="Chapter Download Summary",
@@ -780,13 +772,13 @@ def _build_chapter_table(rows: list[dict]) -> Table:
     table.add_column("Title", style="white", justify="left", max_width=45)
     table.add_column("Status", style="bold", justify="center", no_wrap=True)
 
-    for r in rows:
+    for chapter in chapters:
         table.add_row(
-            str(r["ordinal"]),
-            str(r["volume"]) if r.get("volume", 0) > 0 else "-",
-            str(r.get("chapter_number", "-")),
-            r["title"],
-            r["status"],
+            str(chapter.ordinal),
+            str(chapter.volume) if chapter.volume > 0 else "-",
+            chapter.chapter_number or "-",
+            chapter.title,
+            render_status(chapter.status),
         )
     return table
 
@@ -1064,7 +1056,7 @@ def scrape_novel(args: argparse.Namespace) -> None:
             total=total_selected,
         )
 
-        rows: list[dict] = []
+        report = RunReport(source="novelight")
         interrupted = False
 
         with progress:
@@ -1084,13 +1076,17 @@ def scrape_novel(args: argparse.Namespace) -> None:
                         cached_path = manifest.cached_path(meta.chapter_id)
                         if cached_path:
                             selected_files.append(cached_path)
-                        rows.append({
-                            "ordinal": ordinal,
-                            "volume": meta.volume,
-                            "chapter_number": meta.chapter_number,
-                            "title": meta.display_title,
-                            "status": STATUS_CACHED,
-                        })
+                        report.chapters.append(
+                            ChapterResult(
+                                chapter_id=meta.chapter_id,
+                                ordinal=ordinal,
+                                volume=meta.volume,
+                                chapter_number=meta.chapter_number,
+                                title=meta.display_title,
+                                status=DownloadStatus.CACHED,
+                                path=cached_path,
+                            )
+                        )
                         progress.advance(task_id)
                         continue
 
@@ -1106,13 +1102,16 @@ def scrape_novel(args: argparse.Namespace) -> None:
                                 meta.display_title,
                                 meta.chapter_id,
                             )
-                            rows.append({
-                                "ordinal": ordinal,
-                                "volume": meta.volume,
-                                "chapter_number": meta.chapter_number,
-                                "title": meta.display_title,
-                                "status": STATUS_EMPTY,
-                            })
+                            report.chapters.append(
+                                ChapterResult(
+                                    chapter_id=meta.chapter_id,
+                                    ordinal=ordinal,
+                                    volume=meta.volume,
+                                    chapter_number=meta.chapter_number,
+                                    title=meta.display_title,
+                                    status=DownloadStatus.EMPTY,
+                                )
+                            )
                         else:
                             chapter = parse_chapter(content_html, meta=meta, ordinal=ordinal)
                             saved_path = save_chapter_file(
@@ -1123,23 +1122,31 @@ def scrape_novel(args: argparse.Namespace) -> None:
                                 manifest=manifest,
                             )
                             selected_files.append(saved_path)
-                            rows.append({
-                                "ordinal": ordinal,
-                                "volume": meta.volume,
-                                "chapter_number": meta.chapter_number,
-                                "title": chapter.display_title,
-                                "status": STATUS_SAVED,
-                            })
+                            report.chapters.append(
+                                ChapterResult(
+                                    chapter_id=meta.chapter_id,
+                                    ordinal=ordinal,
+                                    volume=meta.volume,
+                                    chapter_number=meta.chapter_number,
+                                    title=chapter.display_title,
+                                    status=DownloadStatus.SAVED,
+                                    path=saved_path,
+                                )
+                            )
 
                     except Exception as exc:
                         logger.error("Failed fetching chapter %s: %s", meta.display_title, exc)
-                        rows.append({
-                            "ordinal": ordinal,
-                            "volume": meta.volume,
-                            "chapter_number": meta.chapter_number,
-                            "title": meta.display_title,
-                            "status": STATUS_ERROR,
-                        })
+                        report.chapters.append(
+                            ChapterResult(
+                                chapter_id=meta.chapter_id,
+                                ordinal=ordinal,
+                                volume=meta.volume,
+                                chapter_number=meta.chapter_number,
+                                title=meta.display_title,
+                                status=DownloadStatus.ERROR,
+                                error=str(exc),
+                            )
+                        )
 
                     # Rate limiting
                     if idx < (args.start_chapter + total_selected - 1):
@@ -1155,9 +1162,9 @@ def scrape_novel(args: argparse.Namespace) -> None:
         if interrupted:
             logger.info("Proceeding to compile EPUB with chapters downloaded so far...")
 
-        if rows:
+        if report.chapters:
             console.print()
-            console.print(_build_chapter_table(rows))
+            console.print(_build_chapter_table(report.chapters))
 
     # Phase 4: Compile EPUB
     if args.no_epub:

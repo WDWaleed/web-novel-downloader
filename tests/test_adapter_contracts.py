@@ -24,6 +24,7 @@ from epub_builder import save_chapter_file
 from fenrirealm.fetcher import resolve_pacing as resolve_fenrir_pacing
 from manifest import ManifestStore
 from parser import Chapter, ChapterMeta
+from results import DownloadStatus
 from royalroad.fetcher import resolve_pacing as resolve_royalroad_pacing
 from royalroad.parser import RoyalRoadChapterMeta, RoyalRoadNovelInfo
 from scraper import parse_arguments, scrape_novel
@@ -468,28 +469,20 @@ class TestErrorContinuationContract(AdapterContractCase):
             "fenrirealm": self._run_fenrirealm,
             "royalroad": self._run_royalroad,
         }
-        statuses = {
-            "novelight": (
-                novelight_scraper.STATUS_ERROR,
-                novelight_scraper.STATUS_SAVED,
-            ),
-            "fenrirealm": (
-                fenrir_scraper.STATUS_ERROR,
-                fenrir_scraper.STATUS_SAVED,
-            ),
-            "royalroad": (
-                royalroad_scraper.STATUS_ERROR,
-                royalroad_scraper.STATUS_SAVED,
-            ),
-        }
+        expected_statuses = [DownloadStatus.ERROR, DownloadStatus.SAVED]
 
         for source in ADAPTERS:
             with self.subTest(source=source):
                 novel_dir = self.novel_dir(source)
-                rows = runners[source](novel_dir)
+                results = runners[source](novel_dir)
 
                 self.assertEqual(
-                    [row["status"] for row in rows], list(statuses[source])
+                    [chapter.status for chapter in results],
+                    expected_statuses,
+                )
+                self.assertEqual(
+                    [chapter.status.value for chapter in results],
+                    ["error", "saved"],
                 )
                 self.assertFalse(
                     os.path.exists(self.chapter_path(novel_dir, 1))

@@ -47,6 +47,7 @@ from fetcher import download_cover_image
 from manifest import ChapterLocation, ManifestStore
 from parser import Chapter as SharedChapter
 from parser import ChapterMeta as SharedChapterMeta
+from results import ChapterResult, DownloadStatus, RunReport, render_status
 from royalroad.fetcher import (
     RoyalRoadChallengeError,
     fetch_chapter_page,
@@ -74,10 +75,6 @@ from workflow import (
 
 console = Console(highlight=False)
 logger = logging.getLogger(__name__)
-
-STATUS_CACHED = "[dim]Cached[/dim]"
-STATUS_SAVED = "[green]Saved[/green]"
-STATUS_ERROR = "[red]Error[/red]"
 
 
 def fetch_royalroad_details(
@@ -210,18 +207,18 @@ def _to_shared_chapter(
     )
 
 
-def _build_summary_table(rows: list[dict]) -> Table:
+def _build_summary_table(chapters: list[ChapterResult]) -> Table:
     """Build the end-of-run chapter status table."""
     table = Table(title="Royal Road Download Summary")
     table.add_column("#", justify="right", style="dim")
     table.add_column("Chapter")
     table.add_column("Status")
 
-    for row in rows:
+    for chapter in chapters:
         table.add_row(
-            str(row["ordinal"]),
-            row["title"],
-            row["status"],
+            str(chapter.ordinal),
+            chapter.title,
+            render_status(chapter.status),
         )
     return table
 
@@ -519,7 +516,7 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         total=len(target_chapters),
     )
 
-    rows: list[dict] = []
+    report = RunReport(source="royalroad")
     selected_files: list[str] = []
     interrupted = False
     challenge_detected = False
@@ -555,11 +552,16 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                     cached_path = manifest.cached_path(meta.chapter_id)
                     if cached_path:
                         selected_files.append(cached_path)
-                    rows.append({
-                        "ordinal": meta.ordinal,
-                        "title": meta.title or f"Chapter {meta.ordinal}",
-                        "status": STATUS_CACHED,
-                    })
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=meta.chapter_id,
+                            ordinal=meta.ordinal,
+                            volume=0,
+                            title=meta.title or f"Chapter {meta.ordinal}",
+                            status=DownloadStatus.CACHED,
+                            path=cached_path,
+                        )
+                    )
                     progress.advance(task_id)
                     continue
 
@@ -581,11 +583,16 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                         manifest=manifest,
                     )
                     selected_files.append(saved_path)
-                    rows.append({
-                        "ordinal": meta.ordinal,
-                        "title": chapter.title or meta.title,
-                        "status": STATUS_SAVED,
-                    })
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=meta.chapter_id,
+                            ordinal=meta.ordinal,
+                            volume=0,
+                            title=chapter.title or meta.title,
+                            status=DownloadStatus.SAVED,
+                            path=saved_path,
+                        )
+                    )
                 except RoyalRoadChallengeError as exc:
                     challenge_detected = True
                     logger.error(
@@ -593,11 +600,16 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                         meta.chapter_url,
                         exc,
                     )
-                    rows.append({
-                        "ordinal": meta.ordinal,
-                        "title": meta.title or f"Chapter {meta.ordinal}",
-                        "status": STATUS_ERROR,
-                    })
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=meta.chapter_id,
+                            ordinal=meta.ordinal,
+                            volume=0,
+                            title=meta.title or f"Chapter {meta.ordinal}",
+                            status=DownloadStatus.ERROR,
+                            error=str(exc),
+                        )
+                    )
                     break
                 except Exception as exc:
                     logger.error(
@@ -605,11 +617,16 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                         meta.title or meta.chapter_url,
                         exc,
                     )
-                    rows.append({
-                        "ordinal": meta.ordinal,
-                        "title": meta.title or f"Chapter {meta.ordinal}",
-                        "status": STATUS_ERROR,
-                    })
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=meta.chapter_id,
+                            ordinal=meta.ordinal,
+                            volume=0,
+                            title=meta.title or f"Chapter {meta.ordinal}",
+                            status=DownloadStatus.ERROR,
+                            error=str(exc),
+                        )
+                    )
 
                 progress.advance(task_id)
 
@@ -630,13 +647,11 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
             "Stopped early; saved chapters remain available for resume."
         )
 
-    if rows:
+    if report.chapters:
         console.print()
-        console.print(_build_summary_table(rows))
+        console.print(_build_summary_table(report.chapters))
 
-    saved_count = sum(
-        1 for row in rows if row["status"] == STATUS_SAVED
-    )
+    saved_count = report.count(DownloadStatus.SAVED)
     logger.info(
         "Saved %d Royal Road chapter(s) to %s.", saved_count, chapters_dir
     )
