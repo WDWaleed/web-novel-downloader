@@ -1,4 +1,9 @@
 import type { Novel } from "../api/types";
+import {
+  parseJobDiagnostics,
+  parseJobError,
+  type JobDiagnostics,
+} from "./job-error";
 
 export interface NewChapterEntry {
   chapterId: string;
@@ -23,9 +28,12 @@ export interface ReorderedChapterEntry {
 
 export interface FailedChapterEntry {
   chapterId: string;
+  explicitId: string | null;
   ordinal: number | null;
   title: string;
   errorMessage: string | null;
+  errorCode: string | null;
+  diagnostics: JobDiagnostics | null;
 }
 
 export interface UpdateCheckError {
@@ -33,6 +41,7 @@ export interface UpdateCheckError {
   message: string;
   retryable: boolean;
   details: Record<string, unknown> | null;
+  diagnostics: JobDiagnostics | null;
 }
 
 export interface UpdateCheckCounts {
@@ -128,16 +137,24 @@ function parseReorderedChapter(
 
 function parseError(value: unknown): UpdateCheckError | null {
   if (typeof value === "string" && value.length > 0) {
-    return { code: null, message: value, retryable: false, details: null };
+    return {
+      code: null,
+      message: value,
+      retryable: false,
+      details: null,
+      diagnostics: null,
+    };
   }
   if (!isRecord(value)) {
     return null;
   }
+  const details = isRecord(value.details) ? value.details : null;
   return {
     code: stringValue(value.code),
     message: stringValue(value.message) ?? "The last update check failed.",
     retryable: value.retryable === true,
-    details: isRecord(value.details) ? value.details : null,
+    details,
+    diagnostics: parseJobDiagnostics(details?.diagnostics),
   };
 }
 
@@ -193,6 +210,7 @@ export function parseUpdateResult(
           message: "The last update check failed.",
           retryable: true,
           details: null,
+          diagnostics: null,
         }
       : null);
   const upToDate =
@@ -248,6 +266,7 @@ export function updateResultForNovel(novel: Novel): UpdateCheckResult | null {
         message: "The last update check failed.",
         retryable: true,
         details: null,
+        diagnostics: null,
       },
     };
   }
@@ -325,14 +344,15 @@ export function parseFailedChapters(value: unknown): FailedChapterEntry[] {
     if (!isRecord(item)) {
       return;
     }
-    const error = isRecord(item.error) ? item.error : null;
+    const parsedError = parseJobError(item.error);
     entries.push({
       chapterId: stringValue(item.chapter_id) ?? `failed-${index}`,
+      explicitId: stringValue(item.chapter_id) ?? stringValue(item.id),
       ordinal: numberValue(item.ordinal),
       title: stringValue(item.title) ?? "Untitled chapter",
-      errorMessage: error
-        ? stringValue(error.message)
-        : stringValue(item.error),
+      errorMessage: parsedError?.message ?? null,
+      errorCode: parsedError?.code ?? null,
+      diagnostics: parsedError?.diagnostics ?? null,
     });
   });
   return entries;

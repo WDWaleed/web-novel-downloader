@@ -468,6 +468,135 @@ class JobsApiTests(WorkerTestBase):
         missing = api_request(self.app, "GET", "/api/jobs/missing")
         self.assertEqual(missing.status_code, 404)
 
+    def test_retry_endpoints_validate_and_route_failed_chapters(self) -> None:
+        metadata = fixture_metadata()
+        novel = self.api_context.novels.create(
+            source=metadata.source,
+            source_novel_id=metadata.source_novel_id,
+            source_url=metadata.source_url,
+            slug=metadata.slug,
+            title=metadata.title,
+        )
+        failed_job = self.api_context.jobs.create(
+            "update", novel_id=novel.id, payload={"build": True}
+        )
+        self.api_context.jobs.finish(
+            failed_job.id,
+            "partial",
+            result={
+                "failed_chapters": [
+                    {"chapter_id": "2"},
+                    {"chapter_id": "9"},
+                    {"chapter_id": "2"},
+                ]
+            },
+        )
+        last_id = self.api_context.events.latest_id()
+        retry = api_request(
+            self.app, "POST", f"/api/jobs/{failed_job.id}/retry"
+        )
+        self.assertEqual(retry.status_code, 202, retry.text)
+        retry_body = retry.json()
+        self.assertEqual(retry_body["type"], "retry")
+        self.assertEqual(retry_body["status"], "queued")
+        self.assertEqual(
+            retry_body["payload"],
+            {"chapter_ids": ["2", "9"], "build": True},
+        )
+        queued = api_request(
+            self.app,
+            "GET",
+            "/api/events",
+            params={"poll": "true", "after_id": last_id},
+        ).json()["events"]
+        self.assertEqual(queued[0]["type"], "job_queued")
+        self.assertEqual(queued[0]["data"]["mode"], "retry_failed")
+        self.assertEqual(queued[0]["data"]["retry_of"], failed_job.id)
+
+        conflict = api_request(
+            self.app, "POST", f"/api/jobs/{failed_job.id}/retry"
+        )
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(
+            conflict.json()["details"]["job_id"], retry_body["id"]
+        )
+        self.api_context.jobs.finish(retry_body["id"], "succeeded", result={})
+
+        explicit = api_request(
+            self.app,
+            "POST",
+            f"/api/novels/{novel.id}/retry",
+            json={"chapter_ids": [" 5 ", "5", ""], "build": False},
+        )
+        self.assertEqual(explicit.status_code, 202, explicit.text)
+        self.assertEqual(
+            explicit.json()["payload"],
+            {"chapter_ids": ["5"], "build": False},
+        )
+        self.api_context.jobs.finish(explicit.json()["id"], "succeeded", result={})
+
+        fallback = api_request(
+            self.app, "POST", f"/api/novels/{novel.id}/retry"
+        )
+        self.assertEqual(fallback.status_code, 202, fallback.text)
+        self.assertEqual(
+            fallback.json()["payload"],
+            {"chapter_ids": ["2", "9"], "build": True},
+        )
+        self.api_context.jobs.finish(fallback.json()["id"], "succeeded", result={})
+
+        active = self.api_context.jobs.create(
+            "update", novel_id=novel.id, payload={}
+        )
+        active_retry = api_request(
+            self.app, "POST", f"/api/jobs/{active.id}/retry"
+        )
+        self.assertEqual(active_retry.status_code, 409, active_retry.text)
+        self.assertIn("still active", active_retry.json()["message"])
+        self.api_context.jobs.finish(active.id, "succeeded", result={})
+
+        unlinked = self.api_context.jobs.create("download")
+        self.api_context.jobs.finish(unlinked.id, "failed")
+        unlinked_retry = api_request(
+            self.app, "POST", f"/api/jobs/{unlinked.id}/retry"
+        )
+        self.assertEqual(unlinked_retry.status_code, 409, unlinked_retry.text)
+        self.assertIn("not linked", unlinked_retry.json()["message"])
+
+        invalid_payloads: tuple[dict[str, Any], ...] = (
+            {"chapter_ids": []},
+            {"chapter_ids": [""]},
+            {"chapter_ids": ["1"], "unknown": True},
+        )
+        for invalid in invalid_payloads:
+            response = api_request(
+                self.app,
+                "POST",
+                f"/api/novels/{novel.id}/retry",
+                json=invalid,
+            )
+            self.assertEqual(response.status_code, 422, invalid)
+
+        empty_novel = self.api_context.novels.create(
+            source=metadata.source,
+            source_novel_id="empty",
+            source_url="https://novelight.net/novel/empty",
+            slug="empty-novel",
+            title="Empty",
+        )
+        no_failures = api_request(
+            self.app, "POST", f"/api/novels/{empty_novel.id}/retry"
+        )
+        self.assertEqual(no_failures.status_code, 422, no_failures.text)
+        self.assertEqual(no_failures.json()["code"], "validation_error")
+
+        missing = api_request(self.app, "POST", "/api/jobs/missing/retry")
+        self.assertEqual(missing.status_code, 404)
+        missing_novel = api_request(
+            self.app, "POST", "/api/novels/missing/retry"
+        )
+        self.assertEqual(missing_novel.status_code, 404)
+
     def test_sse_once_stream_formats_events(self) -> None:
         job = self.api_context.jobs.create("download")
         self.api_context.events.append(

@@ -1,6 +1,7 @@
 import { CircleAlert, LoaderCircle, RefreshCw } from "lucide-react";
 
 import type { Novel } from "../api/types";
+import { JobDiagnosticsPanel } from "./JobDiagnosticsPanel";
 import {
   hasDiffPreview,
   hasUpdateChanges,
@@ -240,6 +241,17 @@ export function UpdateCheckPanel({
                   <code>{result.error.code}</code>
                 </p>
               ) : null}
+              {result.error.code === "challenge_required" ? (
+                <p className="update-error-note">
+                  Browser verification is required before this source can be
+                  read. Complete the verification in a browser, then retry.
+                  CAPTCHAs are never solved automatically.
+                </p>
+              ) : null}
+              <JobDiagnosticsPanel
+                diagnostics={result.error.diagnostics}
+                className="job-diagnostics--inline"
+              />
             </div>
           </div>
           {onRetry ? (

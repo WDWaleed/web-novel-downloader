@@ -23,6 +23,8 @@ import {
   downloadNovel,
   queryKeys,
   rebuildNovel,
+  retryJob,
+  retryNovel,
   updateNovel,
   useAllChaptersQuery,
   useJobQuery,
@@ -30,9 +32,11 @@ import {
   usePathsQuery,
 } from "../api/queries";
 import type { Job, Novel, RebuildOptions } from "../api/types";
+import { ChallengeRequiredDialog, type ChallengeState } from "../components/ChallengeRequiredDialog";
 import { ChapterPanel } from "../components/ChapterPanel";
 import { EditNovelDialog } from "../components/EditNovelDialog";
 import { EmptyState } from "../components/EmptyState";
+import { JobDiagnosticsPanel } from "../components/JobDiagnosticsPanel";
 import { NovelCover } from "../components/NovelCover";
 import { RebuildSelectedDialog } from "../components/RebuildSelectedDialog";
 import { Skeleton } from "../components/Skeleton";
@@ -53,13 +57,23 @@ import {
   formatRelativeTime,
   pluralize,
 } from "../lib/format";
+import {
+  isChallengeError,
+  jobErrorFor,
+  type JobDiagnostics,
+} from "../lib/job-error";
 import { sourceMeta, statusMeta } from "../lib/novel-display";
+import {
+  diagnosticsForJob,
+  failedChapterIdsForJob,
+} from "../lib/recovery";
 import { supportsUpdateChecks } from "../lib/update-check";
 
 type ActionKind =
   | "check"
   | "download"
   | "update"
+  | "retry"
   | "rebuild"
   | "rebuild-selected"
   | "save"
@@ -128,6 +142,12 @@ export function NovelDetailPage() {
     null,
   );
   const [partialError, setPartialError] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<ChallengeState | null>(null);
+  const [challengeBusy, setChallengeBusy] = useState(false);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [lastDiagnostics, setLastDiagnostics] = useState<JobDiagnostics | null>(
+    null,
+  );
   const trackedJob = useJobQuery(trackedJobId ?? undefined);
   const trackedRebuildJob = useJobQuery(trackedRebuildJobId ?? undefined);
 
@@ -136,47 +156,80 @@ export function NovelDetailPage() {
     if (!job || !trackedJobId || job.id !== trackedJobId) {
       return;
     }
+    const label =
+      job.type === "retry"
+        ? "Retry"
+        : job.type === "download"
+          ? "Download"
+          : "Update";
     if (job.status === "partial") {
       setPartialJob(job);
       setPartialError(null);
       setTrackedJobId(null);
+      setLastDiagnostics(null);
       setNotice({
         tone: "danger",
-        text: "Update partially failed; the previous EPUB was kept.",
+        text: `${label} partially failed; the previous EPUB was kept.`,
         jobId: job.id,
       });
+      if (novelId) {
+        void invalidateNovelData(novelId);
+      }
       return;
     }
     if (job.status === "succeeded") {
       setNotice({
         tone: "success",
         text:
-          job.result?.status === "up_to_date"
-            ? "Update complete — already up to date."
-            : "Update complete.",
+          job.type === "retry"
+            ? "Retry complete."
+            : job.result?.status === "up_to_date"
+              ? "Update complete — already up to date."
+              : `${label} complete.`,
         jobId: job.id,
       });
       setTrackedJobId(null);
+      setLastDiagnostics(null);
+      if (novelId) {
+        void invalidateNovelData(novelId);
+      }
       return;
     }
     if (job.status === "failed") {
+      const error = jobErrorFor(job);
+      if (isChallengeError(error) && error) {
+        setChallenge({ jobId: job.id, error });
+        setChallengeError(null);
+      }
       setNotice({
         tone: "danger",
-        text: job.message || "Update failed.",
+        text:
+          job.message ||
+          (isChallengeError(error) && error
+            ? error.message
+            : `${label} failed.`),
         jobId: job.id,
       });
+      setLastDiagnostics(diagnosticsForJob(job));
       setTrackedJobId(null);
+      if (novelId) {
+        void invalidateNovelData(novelId);
+      }
       return;
     }
     if (job.status === "cancelled") {
       setNotice({
         tone: "danger",
-        text: "Update cancelled; completed chapters were kept.",
+        text: `${label} cancelled; completed chapters were kept.`,
         jobId: job.id,
       });
       setTrackedJobId(null);
+      setLastDiagnostics(null);
+      if (novelId) {
+        void invalidateNovelData(novelId);
+      }
     }
-  }, [trackedJob.data, trackedJobId]);
+  }, [trackedJob.data, trackedJobId, novelId]);
 
   useEffect(() => {
     const job = trackedRebuildJob.data;
@@ -188,6 +241,7 @@ export function NovelDetailPage() {
         job.result && typeof job.result === "object"
           ? (job.result as Record<string, unknown>)
           : {};
+      setLastDiagnostics(null);
       if (result.status === "no_chapters") {
         setNotice({
           tone: "danger",
@@ -220,6 +274,7 @@ export function NovelDetailPage() {
         text: job.message || "Rebuild failed; the previous EPUB was kept.",
         jobId: job.id,
       });
+      setLastDiagnostics(diagnosticsForJob(job));
       setTrackedRebuildJobId(null);
       if (novelId) {
         void invalidateNovelData(novelId);
@@ -233,8 +288,9 @@ export function NovelDetailPage() {
         jobId: job.id,
       });
       setTrackedRebuildJobId(null);
+      setLastDiagnostics(null);
     }
-  }, [trackedRebuildJob.data, trackedRebuildJobId, novelId, queryClient]);
+  }, [trackedRebuildJob.data, trackedRebuildJobId, novelId]);
 
   if (novel.isPending) {
     return (
@@ -329,6 +385,7 @@ export function NovelDetailPage() {
     }
     setPending(kind);
     setNotice(null);
+    setLastDiagnostics(null);
     try {
       const job = await action();
       if (options.trackRebuild) {
@@ -361,6 +418,7 @@ export function NovelDetailPage() {
     }
     setUpdateSubmitting(true);
     setUpdateError(null);
+    setLastDiagnostics(null);
     try {
       const job = await updateNovel(item.id, { build: true });
       setUpdateConfirmOpen(false);
@@ -376,16 +434,42 @@ export function NovelDetailPage() {
     }
   }
 
+  async function handleRetryFailedChapters() {
+    if (busy) {
+      return;
+    }
+    setPending("retry");
+    setNotice(null);
+    setLastDiagnostics(null);
+    try {
+      const job = await retryNovel(item.id, { build: true });
+      setTrackedJobId(job.id);
+      setNotice({ tone: "success", text: "Retry queued.", jobId: job.id });
+      await invalidateNovelData(item.id);
+    } catch (caught) {
+      setNotice({ tone: "danger", text: errorMessage(caught) });
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function handlePartialAction(kind: "retry" | "rebuild") {
     if (!partialJob || partialAction) {
       return;
     }
     setPartialAction(kind);
     setPartialError(null);
+    setLastDiagnostics(null);
     try {
+      const failedIds = failedChapterIdsForJob(partialJob);
       const job =
         kind === "retry"
-          ? await updateNovel(item.id, { build: true })
+          ? failedIds.length > 0
+            ? await retryJob(partialJob.id, {
+                chapter_ids: failedIds,
+                build: true,
+              })
+            : await retryNovel(item.id, { build: true })
           : await rebuildNovel(item.id, { build: true });
       setPartialJob(null);
       if (kind === "retry") {
@@ -403,6 +487,26 @@ export function NovelDetailPage() {
     }
   }
 
+  async function handleChallengeRetry() {
+    if (!challenge || challengeBusy) {
+      return;
+    }
+    setChallengeBusy(true);
+    setChallengeError(null);
+    setLastDiagnostics(null);
+    try {
+      const job = await retryJob(challenge.jobId);
+      setChallenge(null);
+      setTrackedJobId(job.id);
+      setNotice({ tone: "success", text: "Retry queued.", jobId: job.id });
+      await invalidateNovelData(item.id);
+    } catch (caught) {
+      setChallengeError(errorMessage(caught));
+    } finally {
+      setChallengeBusy(false);
+    }
+  }
+
   function openRebuildSelected() {
     if (busy) {
       return;
@@ -417,6 +521,7 @@ export function NovelDetailPage() {
     }
     setRebuildSubmitting(true);
     setRebuildError(null);
+    setLastDiagnostics(null);
     try {
       const job = await rebuildNovel(item.id, options);
       setRebuildSelectedOpen(false);
@@ -655,6 +760,22 @@ export function NovelDetailPage() {
               )}
               Download missing
             </button>
+            {failed > 0 ? (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => void handleRetryFailedChapters()}
+                disabled={busy}
+                title="Retry only failed or missing chapters and rebuild the EPUB."
+              >
+                {pending === "retry" ? (
+                  <LoaderCircle className="spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
+                Retry failed
+              </button>
+            ) : null}
             <button
               type="button"
               className="button-secondary"
@@ -788,6 +909,13 @@ export function NovelDetailPage() {
               ) : null}
             </div>
           ) : null}
+
+          {lastDiagnostics ? (
+            <JobDiagnosticsPanel
+              diagnostics={lastDiagnostics}
+              className="novel-detail-diagnostics"
+            />
+          ) : null}
         </div>
       </section>
 
@@ -848,6 +976,20 @@ export function NovelDetailPage() {
         }}
         onRetryFailed={() => void handlePartialAction("retry")}
         onRebuildAnyway={() => void handlePartialAction("rebuild")}
+      />
+
+      <ChallengeRequiredDialog
+        challenge={challenge}
+        novelTitle={item.title}
+        busy={challengeBusy}
+        actionError={challengeError}
+        onClose={() => {
+          if (!challengeBusy) {
+            setChallenge(null);
+            setChallengeError(null);
+          }
+        }}
+        onRetry={() => void handleChallengeRetry()}
       />
 
       <RebuildSelectedDialog

@@ -19,6 +19,7 @@ ErrorCode = Literal[
     "parse_error",
     "filesystem_error",
     "job_cancelled",
+    "job_interrupted",
     "internal_error",
 ]
 

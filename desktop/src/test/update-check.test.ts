@@ -147,6 +147,7 @@ describe("update check helpers", () => {
       message: "Solve the browser challenge.",
       retryable: true,
       details: { url: "https://example.test" },
+      diagnostics: null,
     });
 
     const legacy = updateResultForNovel(

@@ -9,6 +9,8 @@ import {
   ListTree,
   LoaderCircle,
   RefreshCw,
+  RotateCcw,
+  ShieldAlert,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -16,6 +18,7 @@ import { Link } from "react-router";
 import type { EventStreamMode } from "../api/events";
 import {
   queryKeys,
+  retryJob,
   useJobHistoryQuery,
   useJobsQuery,
   useLibraryQuery,
@@ -25,9 +28,20 @@ import {
 import type { Job, JobPage } from "../api/types";
 import { useServiceEvents } from "../app/service-events-context";
 import { CancelJobDialog } from "../components/CancelJobDialog";
+import { ChallengeRequiredDialog } from "../components/ChallengeRequiredDialog";
 import { EmptyState } from "../components/EmptyState";
+import { JobDiagnosticsPanel } from "../components/JobDiagnosticsPanel";
 import { Skeleton } from "../components/Skeleton";
 import { pluralize } from "../lib/format";
+import type { JobErrorInfo } from "../lib/job-error";
+import {
+  challengeForJob,
+  diagnosticsForJob,
+  failedChapterIdsForJob,
+  retryActionForJob,
+  retryActionLabel,
+  type RetryAction,
+} from "../lib/recovery";
 import {
   applyJobEventToPatch,
   applyServiceEventPatches,
@@ -107,8 +121,11 @@ function JobTypeIcon({ type }: { type: string }) {
   if (type === "download") {
     return <Download aria-hidden="true" />;
   }
-  if (type === "check" || type === "update") {
+  if (type === "check" || type === "check_updates" || type === "update") {
     return <RefreshCw aria-hidden="true" />;
+  }
+  if (type === "retry") {
+    return <RotateCcw aria-hidden="true" />;
   }
   return <FileText aria-hidden="true" />;
 }
@@ -142,6 +159,13 @@ export function ActivityPage() {
     tone: "success" | "danger";
     text: string;
   } | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [challengeTarget, setChallengeTarget] = useState<{
+    job: ActivityJob;
+    novelTitle: string;
+    error: JobErrorInfo;
+  } | null>(null);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -337,6 +361,76 @@ export function ActivityPage() {
     setCancelTarget({ job, novelTitle: novelLabel(job.novel_id) });
   }
 
+  async function handleRetryJob(
+    job: ActivityJob,
+    novelTitle: string,
+    action: RetryAction | null,
+  ): Promise<string | null> {
+    if (retryingJobId) {
+      return null;
+    }
+    setRetryingJobId(job.id);
+    setNotice(null);
+    try {
+      const failedIds = failedChapterIdsForJob(job);
+      const queued = await retryJob(
+        job.id,
+        action === "retry-failed" && failedIds.length > 0
+          ? { chapter_ids: failedIds, build: true }
+          : {},
+      );
+      const label = action === "resume" ? "Resume" : "Retry";
+      setNotice({
+        tone: "success",
+        text: `${label} queued for ${novelTitle}. New job ${queued.id}.`,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.jobsRoot });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot });
+      if (job.novel_id) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.novelRoot(job.novel_id),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.chaptersRoot(job.novel_id),
+        });
+      }
+      return null;
+    } catch (caught) {
+      const message = errorMessage(caught);
+      setNotice({ tone: "danger", text: message });
+      return message;
+    } finally {
+      setRetryingJobId(null);
+    }
+  }
+
+  function openChallenge(job: ActivityJob, novelTitle: string) {
+    const error = challengeForJob(job);
+    if (!error) {
+      return;
+    }
+    setNotice(null);
+    setChallengeError(null);
+    setChallengeTarget({ job, novelTitle, error });
+  }
+
+  async function handleChallengeRetry() {
+    if (!challengeTarget || retryingJobId) {
+      return;
+    }
+    setChallengeError(null);
+    const error = await handleRetryJob(
+      challengeTarget.job,
+      challengeTarget.novelTitle,
+      "retry",
+    );
+    if (error === null) {
+      setChallengeTarget(null);
+    } else {
+      setChallengeError(error);
+    }
+  }
+
   const streamMeta = STREAM_META[snapshot.mode];
   const logState = expandedJobId
     ? {
@@ -388,6 +482,14 @@ export function ActivityPage() {
               log={expandedJobId === job.id ? logState : null}
               onToggleLog={() => toggleLog(job.id)}
               onCancel={() => openCancel(job)}
+              retrying={retryingJobId === job.id}
+              retryBusy={retryingJobId !== null}
+              onRetry={(action) =>
+                void handleRetryJob(job, novelLabel(job.novel_id), action)
+              }
+              onReviewChallenge={() =>
+                openChallenge(job, novelLabel(job.novel_id))
+              }
             />
           ))}
         </ul>
@@ -498,6 +600,29 @@ export function ActivityPage() {
         onClose={() => setCancelTarget(null)}
         onCancelled={handleCancelled}
       />
+
+      <ChallengeRequiredDialog
+        challenge={
+          challengeTarget
+            ? {
+                jobId: challengeTarget.job.id,
+                error: challengeTarget.error,
+              }
+            : null
+        }
+        novelTitle={challengeTarget?.novelTitle ?? ""}
+        busy={
+          challengeTarget !== null && retryingJobId === challengeTarget.job.id
+        }
+        actionError={challengeError}
+        onClose={() => {
+          if (!retryingJobId) {
+            setChallengeTarget(null);
+            setChallengeError(null);
+          }
+        }}
+        onRetry={() => void handleChallengeRetry()}
+      />
     </div>
   );
 }
@@ -520,6 +645,10 @@ function JobCard({
   log,
   onToggleLog,
   onCancel,
+  retrying,
+  retryBusy,
+  onRetry,
+  onReviewChallenge,
 }: {
   job: ActivityJob;
   novelTitle: string;
@@ -530,6 +659,10 @@ function JobCard({
   log: JobLogState | null;
   onToggleLog: () => void;
   onCancel: () => void;
+  retrying: boolean;
+  retryBusy: boolean;
+  onRetry: (action: RetryAction | null) => void;
+  onReviewChallenge: () => void;
 }) {
   const typeLabel = jobTypeLabel(job.type);
   const status = jobStatusMeta(job.status, job.cancel_requested);
@@ -539,6 +672,9 @@ function JobCard({
     (job.status === "running" || job.status === "queued") &&
     !job.cancel_requested;
   const cancelling = job.status === "running" && job.cancel_requested;
+  const challenge = challengeForJob(job);
+  const retryAction = challenge ? null : retryActionForJob(job);
+  const diagnostics = diagnosticsForJob(job);
   const chapters =
     job.total > 0
       ? `${job.completed} / ${job.total}`
@@ -600,6 +736,31 @@ function JobCard({
                 {cancelling ? "Cancelling…" : "Cancel"}
               </button>
             ) : null}
+            {challenge ? (
+              <button
+                type="button"
+                className="button-secondary activity-challenge-button"
+                onClick={onReviewChallenge}
+              >
+                <ShieldAlert aria-hidden="true" />
+                Verify in browser
+              </button>
+            ) : retryAction ? (
+              <button
+                type="button"
+                className="button-secondary activity-retry-button"
+                onClick={() => onRetry(retryAction)}
+                disabled={retryBusy}
+                aria-label={`${retryActionLabel(retryAction)} ${typeLabel} for ${novelTitle}`}
+              >
+                {retrying ? (
+                  <LoaderCircle className="spin" aria-hidden="true" />
+                ) : (
+                  <RotateCcw aria-hidden="true" />
+                )}
+                {retrying ? "Retrying…" : retryActionLabel(retryAction)}
+              </button>
+            ) : null}
             <button
               type="button"
               className="button-secondary activity-log-toggle"
@@ -622,6 +783,23 @@ function JobCard({
         </div>
 
         <p className="activity-job-step">{step}</p>
+
+        {challenge ? (
+          <div className="activity-challenge-note" role="alert">
+            <ShieldAlert aria-hidden="true" />
+            <p>
+              Browser verification required. Complete the source verification
+              in a browser, then retry. CAPTCHAs are never solved automatically.
+            </p>
+          </div>
+        ) : null}
+
+        {diagnostics ? (
+          <JobDiagnosticsPanel
+            diagnostics={diagnostics}
+            className="job-diagnostics--card"
+          />
+        ) : null}
 
         <div className="activity-progress-row">
           <div

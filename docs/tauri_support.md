@@ -1,6 +1,6 @@
 # WNDownloader desktop — development and support
 
-Status: **M8.4 EPUB rebuild and open actions**, on top of the
+Status: **M8.5 cancellation, retry, and failure recovery**, on top of the
 `v2.0.0-alpha.2` library/API service. M6 adds the Tauri shell, supervised
 Python sidecar, React app shell, generated API client, and Windows integration.
 M7 adds the library screen, add-novel preview flow, novel detail and virtualized
@@ -13,8 +13,12 @@ Fenrir Realm. M8.3 adds one-click delta updates with a confirmation sheet,
 atomic EPUB replacement, and partial-failure recovery through Retry failed or
 Rebuild anyway. M8.4 adds full and selected EPUB rebuilds, a native Save a copy
 dialog, Open EPUB and Reveal files actions, and EPUB size, chapter-count, and
-last-built facts. M8.4 does not tag `v2.0.0-beta.1`; that tag remains scheduled
-for M8.6, after the library, job, and settings screens are complete.
+last-built facts. M8.5 adds targeted retry for failed chapters, resume for
+cancelled or interrupted jobs, restart recovery and manifest reconciliation,
+safe failure diagnostics, and a browser-verification handoff for
+`challenge_required` failures; the full browser workflow remains M9.4. M8.5
+does not tag `v2.0.0-beta.1`; that tag remains scheduled for M8.6, after the
+library, job, and settings screens are complete.
 
 The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
 chapter files, covers, or EPUBs. It reads and mutates library state through the
@@ -297,8 +301,8 @@ the newest 200 jobs and groups them into:
 - **Recent** — completed, partial, failed, and cancelled jobs, newest finish
   first.
 
-Each job card shows its type (Download, Update check, Update, Rebuild EPUB, or
-Metadata refresh), status badge, linked novel, current step, percentage
+Each job card shows its type (Download, Update check, Update, Retry chapters,
+Rebuild EPUB, or Metadata refresh), status badge, linked novel, current step, percentage
 progress bar, chapter count, elapsed time, ETA, and outcome counts (`saved`,
 `cached`, `failed`) when available. Elapsed time ticks every second. While
 running, ETA estimates remaining time from the average completed-chapter rate
@@ -353,6 +357,40 @@ again. After success, a running job is patched locally and marked
 **Cancelling** until its terminal `job_cancelled`/`job_finished` event arrives;
 queued cancellation moves directly to Recent as **Cancelled**. A status notice
 confirms what happened and reminds the user that saved chapters were kept.
+
+### Retry, resume, and failure recovery
+
+Failed job cards offer a recovery action based on their state:
+
+- **Partial** jobs with failed chapter IDs show **Retry failed**, which calls
+  `POST /api/jobs/{id}/retry` with only those `chapter_ids` and `build: true`.
+- **Cancelled** jobs and jobs interrupted by a service restart show **Resume**,
+  which queues the same job type and payload. Cached chapters and the manifest
+  let the resumed job skip completed work, and an existing EPUB is retained.
+- Other failed jobs show **Retry**, which resumes the same job type and payload
+  or targets the failed chapters recorded for the novel.
+- `challenge_required` failures show a browser-verification warning instead of
+  a direct retry. **Verify in browser** opens a dialog explaining that the
+  source requires manual verification, shows the stopped chapter and safe
+  diagnostics, and offers **Retry when verified**. The app never opens a
+  browser or solves CAPTCHAs automatically in M8.5; that workflow is scheduled
+  for M9.4. Other source errors stay per-chapter and do not stop the rest of a
+  job.
+
+The novel detail screen shows **Retry failed** when failed or missing chapters
+are recorded, retries only failed update chapters from the partial-failure
+dialog, and shows the same challenge handoff and diagnostics for tracked jobs.
+Retry queueing refreshes novel, chapter, and job queries, and a targeted retry
+returns the novel to `up_to_date` only once no failed, missing, pending, queued,
+or downloading rows remain.
+
+Failure diagnostics are an allowlisted five-field block shown on failed cards,
+detail notices, stored update-check errors, and the challenge dialog: job ID,
+source, failing URL, error code, and service log path. **Open log** opens the
+service log through the native `open_path` command. Diagnostics never include
+cookies, headers, chapter prose, or response bodies. `job_finished` events carry
+the same error envelope as failed jobs, so live Activity cards show recovery
+actions without refetching.
 
 Activity lists the newest 200 jobs; older jobs remain available through the
 service API but are not shown in this screen.
@@ -561,6 +599,7 @@ constant time and redacted from logs. Allowed browser origins are
 | POST | `/api/novels/{id}/download` | Enqueue a selected download |
 | POST | `/api/novels/{id}/update` | Enqueue a delta update |
 | POST | `/api/novels/{id}/rebuild` | Enqueue an offline EPUB rebuild, optionally by ordinal range, state, or current-remote-only |
+| POST | `/api/novels/{id}/retry` | Retry failed/missing chapters or explicit `chapter_ids` |
 | POST | `/api/novels/{id}/metadata` | Enqueue a metadata/cover refresh |
 | GET | `/api/novels/{id}/epub` | Stream the stored EPUB |
 | GET | `/api/novels/{id}/cover` | Stream the active stored cover |
@@ -572,6 +611,7 @@ constant time and redacted from logs. Allowed browser origins are
 | GET | `/api/jobs` | List jobs, newest first, with status/novel filters |
 | GET | `/api/jobs/{id}` | Job detail plus paginated persisted events (`after_id`, `limit`) |
 | POST | `/api/jobs/{id}/cancel` | Cancel a queued job immediately or request cooperative cancel |
+| POST | `/api/jobs/{id}/retry` | Retry failed chapter IDs from a job, or resume the same job type/payload |
 | GET | `/api/events` | SSE service events (`after_id` resumes) |
 | GET | `/api/events?poll=true` | JSON event batch and `last_id` |
 | GET | `/api/events?once=true` | One SSE pass for tests/debugging |
@@ -592,7 +632,12 @@ whenever an EPUB is stored; clients show explicit unknown fallbacks for EPUBs
 built before these fields existed. Rebuild requests accept optional `start`
 and `end` ordinals (`>= 1`, inclusive), `state` (`all`, `complete`, or
 `removed`), and `current_remote_only`; invalid ranges and `removed` combined
-with current-remote-only are rejected with validation errors.
+with current-remote-only are rejected with validation errors. Retry requests
+accept an optional `chapter_ids` list (at most 1,000 values, trimmed and
+deduplicated, with an empty list rejected) and `build` boolean; job retries
+without explicit or recorded failed IDs resume the original job type and
+payload. Active or unlinked jobs return conflicts, and a missing novel returns
+not found.
 
 ### Configuration
 
@@ -633,10 +678,15 @@ are UUID strings; chapters keep integer row IDs plus a stable
 ### Jobs, events, and updates
 
 One serialized worker drains a durable queue of `check`, `download`, `update`,
-`rebuild`, and `metadata` jobs. Queued jobs survive restart; a job that was
-running when the service stopped is marked failed with a retryable
-interrupted-by-restart error. Cancelling a queued job completes it immediately;
-cancelling a running job is cooperative at chapter boundaries.
+`retry`, `rebuild`, and `metadata` jobs. Queued jobs survive restart; a job that
+was running when the service stopped is marked failed with a retryable
+`job_interrupted` error and five-field diagnostics, and the novel's chapters are
+reconciled from its manifest so completed files are not downloaded again.
+Cancelling a queued job completes it immediately; cancelling a running job is
+cooperative at chapter boundaries. Failed chapters are persisted as each
+`chapter_failed` event arrives, `job_finished` carries the error envelope for
+failed jobs, and a targeted retry downloads only the requested chapter IDs,
+retaining the previous EPUB until a successful build.
 
 `GET /api/events` is SSE with `after_id` resume and a 1,000-event retention
 window. `poll=true` is the fallback for clients that cannot hold a stream, and
@@ -784,10 +834,24 @@ library-relative path resolution and save cancel/error handling, and Rust
 native save dialog validation and atomic copy helpers. Manual open in an
 installed EPUB reader remains pending user acceptance.
 
+M8.5 gate evidence (2026-12-22): 620 Python tests (3 skipped, OK) with ruff,
+mypy, and compileall clean, 123 desktop tests across 19 files, `tsc --noEmit`,
+the Vite production build, 22 Rust tests with 1 ignored, `version:check`, and
+API type regeneration with no diff all pass. Coverage includes schema version 5
+migration and job-table rebuild, cancel mid-download with cached resume,
+restart recovery as retryable `job_interrupted` with manifest reconciliation,
+targeted retry of only failed chapter IDs that clears partial update state,
+challenge propagation with five-field diagnostics, retry endpoint
+validation/conflicts, desktop retry/resume/challenge/diagnostics flows, and
+allowlisted log opening. A runtime kill-service check terminated the service
+process while a chapter fetch was blocked; restart recovered diagnostics and
+chapter state from the manifest, and resume fetched only unfinished chapters
+and rebuilt the EPUB. M8.5 does not tag `v2.0.0-beta.1`.
+
 ## Release status
 
 - `v2.0.0-alpha.2` remains the latest tag and describes the service/API layer.
-- M6, M7, M8.1, M8.2, M8.3, and M8.4 are committed without a tag.
+- M6, M7, M8.1, M8.2, M8.3, M8.4, and M8.5 are committed without a tag.
   `v2.0.0-beta.1` is reserved for M8.6, after the feature-complete desktop UI.
 - Packaging, the bundled service executable, installer validation, and updater
   signing remain M9–M10 work. Until then, `tauri dev` is the supported path.

@@ -217,30 +217,50 @@ def migrate(
         hook = backup_hook or backup_database
         hook(database_path, backup_dir or database_path.parent / "backups")
 
-    for migration in pending:
-        if migration.version != current + 1:
-            raise MigrationError(
-                f"cannot apply migration {migration.version} after {current}"
+    # Table-rebuild migrations need foreign_keys off; SQLite ignores the pragma
+    # inside a transaction, so toggle it around the pending migration batch.
+    foreign_keys = connection.execute("PRAGMA foreign_keys").fetchone()
+    had_foreign_keys = bool(foreign_keys and foreign_keys[0])
+    if had_foreign_keys:
+        connection.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for migration in pending:
+            if migration.version != current + 1:
+                raise MigrationError(
+                    f"cannot apply migration {migration.version} after {current}"
+                )
+            script = migration.path.read_text(encoding="utf-8")
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                for statement in _iter_statements(script):
+                    connection.execute(statement)
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (migration.version, utc_now()),
+                )
+                connection.execute(f"PRAGMA user_version = {migration.version}")
+            except Exception as exc:
+                connection.rollback()
+                raise MigrationError(
+                    f"migration {migration.version} ({migration.name}) failed: {exc}"
+                ) from exc
+            else:
+                connection.commit()
+            current = migration.version
+            logger.info(
+                "Applied database migration %03d_%s.",
+                migration.version,
+                migration.name,
             )
-        script = migration.path.read_text(encoding="utf-8")
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            for statement in _iter_statements(script):
-                connection.execute(statement)
-            connection.execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                (migration.version, utc_now()),
-            )
-            connection.execute(f"PRAGMA user_version = {migration.version}")
-        except Exception as exc:
-            connection.rollback()
+    finally:
+        if had_foreign_keys:
+            connection.execute("PRAGMA foreign_keys = ON")
+    if had_foreign_keys:
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
             raise MigrationError(
-                f"migration {migration.version} ({migration.name}) failed: {exc}"
-            ) from exc
-        else:
-            connection.commit()
-        current = migration.version
-        logger.info("Applied database migration %03d_%s.", migration.version, migration.name)
+                f"foreign key check failed after migrations: {len(violations)} violation(s)"
+            )
     return current
 
 

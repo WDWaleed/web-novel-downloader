@@ -13,6 +13,8 @@ Modes:
   fetching a chapter or writing files.
 * ``update_new`` - download only new or incomplete chapters and rebuild the
   library-scope EPUB only when every requested chapter succeeds.
+* ``retry_chapters`` - retry only an explicit set of chapter IDs (for example
+  the failed chapters from a previous job) and rebuild when they all succeed.
 * ``rebuild`` - recompile an EPUB from complete local chapters with no source
   network access.
 """
@@ -35,6 +37,7 @@ from manifest import STATE_COMPLETE, ChapterLocation, ManifestStore
 from parser import Chapter, ChapterMeta
 from service.wndownloader_service.config import resolve_style_path
 from service.wndownloader_service.core.errors import (
+    ChallengeRequired,
     ConflictError,
     EndOfSeries,
     FilesystemError,
@@ -42,6 +45,7 @@ from service.wndownloader_service.core.errors import (
     ParseError,
     ServiceError,
     UnsupportedCapability,
+    ValidationError,
 )
 from service.wndownloader_service.core.events import (
     EventSink,
@@ -68,7 +72,13 @@ DEFAULT_MAX_GAP = 3
 # in parallel, and the future job queue will serialize jobs the same way.
 _SOURCE_JOB_LOCK = threading.Lock()
 
-JobMode = Literal["download_selection", "check_updates", "update_new", "rebuild"]
+JobMode = Literal[
+    "download_selection",
+    "check_updates",
+    "update_new",
+    "retry_chapters",
+    "rebuild",
+]
 JobStatus = Literal[
     "complete", "partial", "up_to_date", "cancelled", "no_chapters"
 ]
@@ -159,6 +169,7 @@ class Engine:
         sleep: Callable[[float], None] = time.sleep,
         novel_dir: str | Path | None = None,
         rebuild_files: RebuildFiles | None = None,
+        log_path: str | Path | None = None,
     ) -> None:
         if max_gap < 1:
             raise ValueError("max_gap must be at least 1")
@@ -184,6 +195,7 @@ class Engine:
         self._sleep = sleep
         self._sequence = 0
         self._active_source = "novelight"
+        self._log_path = str(log_path) if log_path is not None else None
 
     # ------------------------------------------------------------------
     # Public modes
@@ -398,6 +410,151 @@ class Engine:
             self._finish(result)
             return result
 
+    def retry_chapters(
+        self,
+        metadata: NovelMetadata,
+        chapter_ids: Iterable[str],
+        *,
+        build: bool = True,
+        fallback_refs: Iterable[ChapterRef] = (),
+    ) -> JobResult:
+        """Retry only explicit chapter IDs and rebuild when all succeed.
+
+        The targets come from a previous job's failed chapters (or from the
+        library's failed/incomplete rows). Only those IDs are fetched; complete
+        chapters with a valid cached file are reported as cached and never
+        re-downloaded. The previous EPUB is retained on cancel or failure.
+        ``fallback_refs`` supplies metadata for non-indexed sources whose
+        failed chapters were never written to the manifest.
+        """
+        target_ids = list(
+            dict.fromkeys(str(cid) for cid in chapter_ids if str(cid))
+        )
+        if not target_ids:
+            raise ValidationError(
+                "provide at least one chapter ID to retry.",
+                details={"chapter_ids": []},
+            )
+
+        with self._source_job(
+            "retry_chapters", metadata.source_url, metadata.source
+        ) as adapter:
+            manifest = self._manifest(metadata)
+            refs_by_id = self._manifest_refs(manifest)
+            for ref in fallback_refs:
+                refs_by_id.setdefault(ref.source_chapter_id, ref)
+            if adapter.capabilities.has_index:
+                remote = adapter.fetch_index(metadata.source_url, metadata)
+                self._emit(
+                    "index_resolved",
+                    {"total": len(remote), "selected": len(target_ids)},
+                )
+                for ref in remote:
+                    if ref.source_chapter_id in target_ids:
+                        refs_by_id[ref.source_chapter_id] = ref
+            else:
+                self._emit(
+                    "index_resolved",
+                    {
+                        "total": len(refs_by_id),
+                        "selected": min(len(target_ids), len(refs_by_id)),
+                    },
+                )
+
+            known = sorted(
+                (
+                    refs_by_id[cid]
+                    for cid in target_ids
+                    if cid in refs_by_id
+                ),
+                key=lambda ref: (ref.ordinal, ref.source_chapter_id),
+            )
+            unknown = [cid for cid in target_ids if cid not in refs_by_id]
+
+            novel_dir = self._novel_dir(metadata)
+            chapters_dir = str(novel_dir / "chapters")
+            use_volumes = self._use_volumes(refs_by_id.values())
+            if known:
+                manifest.sync_index(
+                    self._locations(known, chapters_dir, use_volumes)
+                )
+            state = self._download_loop(
+                adapter,
+                manifest,
+                known,
+                metadata,
+                chapters_dir=chapters_dir,
+                use_volumes=use_volumes,
+                force=False,
+            )
+            for chapter_id in unknown:
+                error = self._with_diagnostics(
+                    {
+                        "code": "not_found",
+                        "message": (
+                            "chapter is not available in the library or "
+                            "source index."
+                        ),
+                        "retryable": False,
+                        "details": {"chapter_id": chapter_id},
+                    }
+                )
+                state.outcomes.append(
+                    ChapterOutcome(
+                        chapter_id=chapter_id,
+                        ordinal=0,
+                        title=chapter_id,
+                        status="failed",
+                        error=error,
+                    )
+                )
+                self._emit(
+                    "chapter_failed",
+                    {
+                        "chapter_id": chapter_id,
+                        "ordinal": 0,
+                        "title": chapter_id,
+                        "error": error,
+                    },
+                )
+            if unknown:
+                state.total = len(target_ids)
+                self._emit_progress(state)
+
+            epub_path: str | None = None
+            epub_chapters: int | None = None
+            retained: str | None = None
+            if state.cancelled or state.failed:
+                retained = self._existing_epub(metadata)
+            elif build:
+                files = self._rebuild_files(manifest)
+                if files:
+                    epub_path = self._build_epub(
+                        metadata,
+                        files,
+                        use_volumes=use_volumes,
+                    )
+                    epub_chapters = len(files)
+
+            status: JobStatus = (
+                "cancelled"
+                if state.cancelled
+                else ("partial" if state.failed else "complete")
+            )
+            result = JobResult(
+                mode="retry_chapters",
+                job_id=self.job_id,
+                metadata=metadata,
+                status=status,
+                outcomes=tuple(state.outcomes),
+                epub_path=epub_path,
+                epub_chapter_count=epub_chapters,
+                retained_epub=retained,
+                reason=state.reason,
+            )
+            self._finish(result)
+            return result
+
     def rebuild(
         self,
         metadata: NovelMetadata,
@@ -463,7 +620,10 @@ class Engine:
         except ServiceError as exc:
             self._emit(
                 "job_failed",
-                {"mode": mode, "error": exc.to_dict()},
+                {
+                    "mode": mode,
+                    "error": self._with_diagnostics(exc.to_dict(), url=url),
+                },
             )
             raise
         except Exception as exc:
@@ -471,7 +631,15 @@ class Engine:
                 f"{mode} failed: {exc}",
                 details={"mode": mode, "error_type": type(exc).__name__},
             )
-            self._emit("job_failed", {"mode": mode, "error": error.to_dict()})
+            self._emit(
+                "job_failed",
+                {
+                    "mode": mode,
+                    "error": self._with_diagnostics(
+                        error.to_dict(), url=url
+                    ),
+                },
+            )
             raise error from exc
         finally:
             if adapter is not None:
@@ -503,14 +671,30 @@ class Engine:
         try:
             yield
         except ServiceError as exc:
-            self._emit("job_failed", {"mode": mode, "error": exc.to_dict()})
+            self._emit(
+                "job_failed",
+                {
+                    "mode": mode,
+                    "error": self._with_diagnostics(
+                        exc.to_dict(), url=metadata.source_url
+                    ),
+                },
+            )
             raise
         except Exception as exc:
             error = InternalError(
                 f"{mode} failed: {exc}",
                 details={"mode": mode, "error_type": type(exc).__name__},
             )
-            self._emit("job_failed", {"mode": mode, "error": error.to_dict()})
+            self._emit(
+                "job_failed",
+                {
+                    "mode": mode,
+                    "error": self._with_diagnostics(
+                        error.to_dict(), url=metadata.source_url
+                    ),
+                },
+            )
             raise error from exc
         finally:
             _SOURCE_JOB_LOCK.release()
@@ -594,6 +778,15 @@ class Engine:
                 state.reason = "end_of_series"
                 logger.info("End of series at %s: %s", ref.source_chapter_id, exc)
                 break
+            except ChallengeRequired as exc:
+                # A human-in-the-loop challenge is not a per-chapter failure:
+                # stop the job so the UI can route to the browser flow instead
+                # of hammering the source for every remaining chapter.
+                self._record_failure(state, ref, exc.to_dict())
+                exc.details.setdefault("chapter_id", ref.source_chapter_id)
+                exc.details.setdefault("ordinal", ref.ordinal)
+                exc.details.setdefault("title", ref.title)
+                raise
             except ServiceError as exc:
                 self._record_failure(state, ref, exc.to_dict())
                 state.consecutive_failures += 1
@@ -659,13 +852,14 @@ class Engine:
         ref: ChapterRef,
         error: dict[str, Any],
     ) -> None:
+        enriched = self._with_diagnostics(error, url=ref.source_url)
         state.outcomes.append(
             ChapterOutcome(
                 chapter_id=ref.source_chapter_id,
                 ordinal=ref.ordinal,
                 title=ref.title,
                 status="failed",
-                error=error,
+                error=enriched,
             )
         )
         self._emit(
@@ -674,9 +868,51 @@ class Engine:
                 "chapter_id": ref.source_chapter_id,
                 "ordinal": ref.ordinal,
                 "title": ref.title,
-                "error": error,
+                "error": enriched,
             },
         )
+
+    def _with_diagnostics(
+        self,
+        error: dict[str, Any],
+        *,
+        url: str | None = None,
+    ) -> dict[str, Any]:
+        """Copy ``error`` with a safe diagnostics block (never cookies/prose)."""
+        payload = dict(error)
+        raw_details = payload.get("details")
+        details = dict(raw_details) if isinstance(raw_details, dict) else {}
+        failing_url = (
+            details.get("url") or details.get("chapter_url") or url
+        )
+        if failing_url:
+            details.setdefault("url", failing_url)
+        diagnostics: dict[str, Any] = {
+            "job_id": self.job_id,
+            "source": self._active_source,
+            "url": failing_url,
+            "code": payload.get("code"),
+        }
+        if self._log_path:
+            diagnostics["log_path"] = self._log_path
+        details["diagnostics"] = diagnostics
+        payload["details"] = details
+        return payload
+
+    @staticmethod
+    def _manifest_refs(manifest: ManifestStore) -> dict[str, ChapterRef]:
+        """Rebuild chapter refs from manifest records for retry targets."""
+        refs: dict[str, ChapterRef] = {}
+        for chapter_id, record in manifest.manifest.chapters.items():
+            refs[chapter_id] = ChapterRef(
+                source_chapter_id=chapter_id,
+                ordinal=record.ordinal,
+                volume=record.volume,
+                chapter_number=record.chapter_number,
+                title=record.title,
+                source_url=record.source_url,
+            )
+        return refs
 
     # ------------------------------------------------------------------
     # Resolution and storage helpers

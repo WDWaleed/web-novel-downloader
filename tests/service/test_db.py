@@ -99,7 +99,7 @@ class FreshDatabaseTests(DatabaseTestBase):
     def test_initialize_creates_every_table_and_index(self) -> None:
         version = self.database().initialize()
 
-        self.assertEqual(version, 4)
+        self.assertEqual(version, 5)
         self.assertTrue(EXPECTED_TABLES.issubset(self.table_names()))
         self.assertTrue(EXPECTED_INDEXES.issubset(self.index_names()))
 
@@ -134,9 +134,9 @@ class FreshDatabaseTests(DatabaseTestBase):
 
         reopened = self.database().initialize()
 
-        self.assertEqual(reopened, 4)
+        self.assertEqual(reopened, 5)
         self.assertEqual(self._migration_rows(), before)
-        self.assertEqual(self._migration_rows(), [1, 2, 3, 4])
+        self.assertEqual(self._migration_rows(), [1, 2, 3, 4, 5])
 
     def test_database_creates_its_parent_directory(self) -> None:
         nested = self.temp_dir / "one" / "two" / "library.db"
@@ -151,6 +151,43 @@ class FreshDatabaseTests(DatabaseTestBase):
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         return [int(row[0]) for row in rows]
+
+
+class RetryMigrationTests(DatabaseTestBase):
+    def test_retry_job_type_is_allowed_and_existing_events_survive_rebuild(
+        self,
+    ) -> None:
+        migrations = Path(__file__).resolve().parents[2] / "service" / "resources" / "migrations"
+        target = self.temp_dir / "migrations"
+        shutil.copytree(migrations, target)
+        (target / "005_retry_jobs.sql").unlink()
+        database = Database(self.db_path, migrations_dir=target)
+        self.assertEqual(database.initialize(), 4)
+        with database.connect() as connection, transaction(connection):
+            self.insert_fixture(connection)
+
+        (target / "005_retry_jobs.sql").write_text(
+            (migrations / "005_retry_jobs.sql").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        self.assertEqual(Database(self.db_path, migrations_dir=target).initialize(), 5)
+
+        with database.connect() as connection, transaction(connection):
+            connection.execute(
+                """
+                INSERT INTO jobs(id, novel_id, type, status, created_at)
+                VALUES ('job-retry', 'novel-1', 'retry', 'queued',
+                        '2027-01-22T12:01:00Z')
+                """
+            )
+            events = connection.execute(
+                "SELECT COUNT(*) FROM job_events WHERE job_id = 'job-1'"
+            ).fetchone()[0]
+            foreign_keys = connection.execute("PRAGMA foreign_keys").fetchone()[0]
+            violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        self.assertEqual(events, 1)
+        self.assertEqual(foreign_keys, 1)
+        self.assertEqual(violations, [])
 
 
 class ForeignKeyTests(DatabaseTestBase):
@@ -197,9 +234,9 @@ class MigrationFailureTests(DatabaseTestBase):
     def test_failed_migration_rolls_back_schema_and_version(self) -> None:
         migrations = self._migrations_copy()
         database = Database(self.db_path, migrations_dir=migrations)
-        self.assertEqual(database.initialize(), 4)
+        self.assertEqual(database.initialize(), 5)
 
-        (migrations / "005_broken.sql").write_text(
+        (migrations / "006_broken.sql").write_text(
             "CREATE TABLE should_roll_back (id INTEGER PRIMARY KEY);\n"
             "INSERT INTO missing_table(id) VALUES (1);\n",
             encoding="utf-8",
@@ -207,18 +244,18 @@ class MigrationFailureTests(DatabaseTestBase):
         with self.assertRaises(MigrationError):
             Database(self.db_path, migrations_dir=migrations).initialize()
 
-        self.assertEqual(Database(self.db_path, migrations_dir=migrations).version(), 4)
+        self.assertEqual(Database(self.db_path, migrations_dir=migrations).version(), 5)
         self.assertNotIn("should_roll_back", self.table_names())
         with Database(self.db_path, migrations_dir=migrations).connect() as connection:
             count = connection.execute(
                 "SELECT COUNT(*) FROM schema_migrations"
             ).fetchone()[0]
-        self.assertEqual(count, 4)
+        self.assertEqual(count, 5)
 
     def test_backup_hook_runs_before_a_later_migration(self) -> None:
         migrations = self._migrations_copy()
         Database(self.db_path, migrations_dir=migrations).initialize()
-        (migrations / "005_add_note.sql").write_text(
+        (migrations / "006_add_note.sql").write_text(
             "CREATE TABLE note (id INTEGER PRIMARY KEY);\n", encoding="utf-8"
         )
         calls: list[tuple[Path, Path]] = []
@@ -231,13 +268,13 @@ class MigrationFailureTests(DatabaseTestBase):
             self.db_path, migrations_dir=migrations, backup_hook=hook
         ).initialize()
 
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], self.db_path)
 
     def test_non_contiguous_migrations_are_rejected(self) -> None:
         migrations = self._migrations_copy()
-        (migrations / "006_gap.sql").write_text(
+        (migrations / "007_gap.sql").write_text(
             "CREATE TABLE gap (id INTEGER PRIMARY KEY);\n", encoding="utf-8"
         )
 

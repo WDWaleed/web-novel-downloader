@@ -7,7 +7,7 @@ import json
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import StreamingResponse
 
 from service.wndownloader_service.api.deps import ContextDep
@@ -18,8 +18,10 @@ from service.wndownloader_service.api.schemas import (
     JobEventOut,
     JobListOut,
     JobOut,
+    RetryRequest,
 )
 from service.wndownloader_service.context import AppContext
+from service.wndownloader_service.recovery import enqueue_job_retry
 
 router = APIRouter(prefix="/api", tags=["jobs"])
 
@@ -79,6 +81,23 @@ def cancel_job(job_id: str, context: ContextDep) -> JobOut:
                 "message": job.message,
             },
         )
+    return JobOut.from_row(job)
+
+
+@router.post("/jobs/{job_id}/retry", response_model=JobOut, status_code=202)
+def retry_job(
+    job_id: str,
+    context: ContextDep,
+    payload: Annotated[RetryRequest | None, Body()] = None,
+) -> JobOut:
+    """Retry a job's failed chapters, or resume an interrupted/cancelled job."""
+    options = payload or RetryRequest()
+    job = enqueue_job_retry(
+        context,
+        job_id,
+        chapter_ids=options.chapter_ids,
+        build=options.build,
+    )
     return JobOut.from_row(job)
 
 

@@ -12,6 +12,7 @@ import {
   formatLogTime,
   jobLogEntryFromPersisted,
   jobLogEntryFromServiceEvent,
+  jobTypeLabel,
   mergeActivityJob,
   mergeJobLog,
   patchFromLog,
@@ -475,5 +476,50 @@ describe("job activity log", () => {
     expect(
       formatLogTime("2026-12-16T12:00:00Z"),
     ).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+  });
+
+  it("labels retry jobs and applies terminal failure errors from service events", () => {
+    expect(jobTypeLabel("retry")).toBe("Retry chapters");
+
+    const retryJob = mergeActivityJob(
+      makeJob({ type: "retry", status: "running" }),
+      undefined,
+      { lastEvent: { name: "job_started", data: {} } },
+    );
+    expect(describeCurrentStep(retryJob)).toBe("Retrying failed chapters…");
+
+    const error = {
+      code: "challenge_required",
+      message: "The source requires browser verification.",
+      retryable: true,
+      details: {
+        diagnostics: {
+          job_id: "job-1",
+          source: "novelight",
+          url: "https://novelight.net/novel/42/chapter/2",
+          code: "challenge_required",
+          log_path: "C:\\logs\\service.log",
+        },
+      },
+    };
+    const patches = applyServiceEventPatches(
+      {},
+      serviceEvent({
+        id: 2,
+        type: "job_finished",
+        data: { status: "failed", message: null, error },
+      }),
+    );
+    expect(patches["job-1"].error).toEqual(error);
+
+    const merged = mergeActivityJob(
+      makeJob({ status: "running", started_at: "2026-12-16T12:00:00Z" }),
+      patches["job-1"],
+    );
+    expect(merged.status).toBe("failed");
+    expect(merged.error).toEqual(error);
+    expect(describeCurrentStep(merged)).toBe(
+      "The source requires browser verification.",
+    );
   });
 });

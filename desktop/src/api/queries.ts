@@ -20,6 +20,7 @@ import type {
   Paths,
   PreviewRequest,
   RebuildOptions,
+  RetryOptions,
   UpdateOptions,
 } from "./types";
 
@@ -356,6 +357,16 @@ export function updateNovel(
   });
 }
 
+export function retryNovel(
+  novelId: string,
+  options: RetryOptions = {},
+): Promise<Job> {
+  return apiFetch<Job>(novelPath(novelId, "/retry"), {
+    method: "POST",
+    body: options,
+  });
+}
+
 export function rebuildNovel(
   novelId: string,
   options: RebuildOptions = {},
@@ -407,6 +418,16 @@ export function resetNovelCss(novelId: string): Promise<Novel> {
 export function cancelJob(jobId: string): Promise<Job> {
   return apiFetch<Job>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: "POST",
+  });
+}
+
+export function retryJob(
+  jobId: string,
+  options: RetryOptions = {},
+): Promise<Job> {
+  return apiFetch<Job>(`/api/jobs/${encodeURIComponent(jobId)}/retry`, {
+    method: "POST",
+    body: options,
   });
 }
 

@@ -33,6 +33,7 @@ from service.wndownloader_service.api.schemas import (
     NovelPreviewOut,
     PreviewRequest,
     RebuildRequest,
+    RetryRequest,
     UpdateRequest,
     row_capabilities,
 )
@@ -64,6 +65,7 @@ from service.wndownloader_service.presentation import (
     store_local_cover,
     store_source_cover,
 )
+from service.wndownloader_service.recovery import enqueue_novel_retry
 from service.wndownloader_service.repositories import CHAPTER_STATES
 from service.wndownloader_service.sources import (
     create_adapter,
@@ -343,6 +345,23 @@ def enqueue_update(
         "update",
         options.model_dump(),
     )
+
+
+@router.post("/novels/{novel_id}/retry", response_model=JobOut, status_code=202)
+def enqueue_retry(
+    novel_id: str,
+    context: ContextDep,
+    payload: Annotated[RetryRequest | None, Body()] = None,
+) -> JobOut:
+    """Enqueue a targeted retry for failed chapters of one novel."""
+    options = payload or RetryRequest()
+    job = enqueue_novel_retry(
+        context,
+        novel_id,
+        chapter_ids=options.chapter_ids,
+        build=options.build,
+    )
+    return JobOut.from_row(job)
 
 
 @router.post("/novels/{novel_id}/rebuild", response_model=JobOut, status_code=202)

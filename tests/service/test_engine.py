@@ -14,11 +14,13 @@ from unittest.mock import patch
 
 from service.wndownloader_service.core.engine import Engine, JobResult
 from service.wndownloader_service.core.errors import (
+    ChallengeRequired,
     ChapterGap,
     ConflictError,
     EndOfSeries,
     SourceError,
     UnsupportedCapability,
+    ValidationError,
 )
 from service.wndownloader_service.core.events import JobEvent
 from service.wndownloader_service.core.protocol import SourceAdapter
@@ -869,6 +871,109 @@ class RebuildTests(EngineTestBase):
         self.assertEqual(
             [Path(path).name for path in builder.calls[-1]["chapter_files"]],
             ["chapter_0003.html", "chapter_0001.html"],
+        )
+
+
+class RetryTests(EngineTestBase):
+    def test_retry_chapters_fetches_only_requested_ids_and_rebuilds(self) -> None:
+        builder = FakeEpubBuilder()
+        first = self.engine(
+            FakeAdapter(3, fail_ids={"2"}), builder
+        ).download_selection(NOVEL_URL)
+        self.assertEqual(first.status, "partial")
+        self.assertEqual(first.failed, 1)
+
+        retry_adapter = FakeAdapter(3)
+        events: list[JobEvent] = []
+        result = self.engine(
+            retry_adapter,
+            builder,
+            job_id="job-retry",
+            log_path=self.temp_dir + "\\logs\\service.log",
+            progress=events.append,
+        ).retry_chapters(first.metadata, ["2", "2"])
+
+        self.assertEqual(retry_adapter.fetched, ["2"])
+        self.assertEqual(result.mode, "retry_chapters")
+        self.assertEqual(result.status, "complete")
+        self.assertEqual(result.saved, 1)
+        self.assertEqual(
+            [Path(path).name for path in builder.calls[-1]["chapter_files"]],
+            ["chapter_0001.html", "chapter_0002.html", "chapter_0003.html"],
+        )
+        self.assertEqual(events[-1].event, "job_completed")
+
+    def test_retry_unknown_chapter_is_reported_as_failed_with_diagnostics(
+        self,
+    ) -> None:
+        first, builder = self.seed(2)
+        events: list[JobEvent] = []
+        result = self.engine(
+            FakeAdapter(2),
+            builder,
+            job_id="job-retry",
+            log_path="C:\\logs\\service.log",
+            progress=events.append,
+        ).retry_chapters(first.metadata, ["99"])
+
+        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.failed, 1)
+        outcome = result.outcomes[0]
+        self.assertEqual(outcome.chapter_id, "99")
+        error = outcome.error
+        assert error is not None
+        self.assertEqual(error["code"], "not_found")
+        diagnostics = error["details"]["diagnostics"]
+        self.assertEqual(diagnostics["job_id"], "job-retry")
+        self.assertEqual(diagnostics["code"], "not_found")
+        self.assertEqual(diagnostics["log_path"], "C:\\logs\\service.log")
+
+    def test_retry_rejects_empty_targets(self) -> None:
+        first, builder = self.seed(1)
+        with self.assertRaises(ValidationError):
+            self.engine(FakeAdapter(1), builder).retry_chapters(
+                first.metadata, []
+            )
+
+    def test_retry_challenge_stops_job_and_keeps_prior_failures_per_chapter(
+        self,
+    ) -> None:
+        builder = FakeEpubBuilder()
+        first = self.engine(
+            FakeAdapter(3, fail_ids={"1", "2", "3"}), builder
+        ).download_selection(NOVEL_URL)
+        self.assertEqual(first.status, "partial")
+        adapter = FakeAdapter(3, fail_ids={"1"})
+        events: list[JobEvent] = []
+
+        def challenge(ref: ChapterRef) -> None:
+            if ref.source_chapter_id == "3":
+                raise ChallengeRequired(
+                    "Human check needed.",
+                    details={"url": ref.source_url},
+                )
+
+        adapter.on_fetch = challenge
+        with self.assertRaises(ChallengeRequired) as caught:
+            self.engine(
+                adapter,
+                builder,
+                job_id="job-challenge",
+                log_path="C:\\logs\\service.log",
+                progress=events.append,
+            ).retry_chapters(first.metadata, ["1", "2", "3"])
+
+        self.assertEqual(adapter.fetched, ["1", "2", "3"])
+        self.assertEqual(caught.exception.details["chapter_id"], "3")
+        failed = [event for event in events if event.event == "chapter_failed"]
+        self.assertEqual(
+            [event.data["error"]["code"] for event in failed],
+            ["source_error", "challenge_required"],
+        )
+        self.assertEqual(events[-1].event, "job_failed")
+        self.assertEqual(
+            events[-1].data["error"]["details"]["diagnostics"]["job_id"],
+            "job-challenge",
         )
 
 

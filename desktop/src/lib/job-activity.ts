@@ -35,6 +35,7 @@ export interface JobStatusPatch {
   status?: string;
   progress?: number;
   message?: string | null;
+  error?: Job["error"];
   cancel_requested?: boolean;
   started_at?: string | null;
   finished_at?: string | null;
@@ -121,6 +122,8 @@ export function jobTypeLabel(type: string): string {
       return "Update check";
     case "update":
       return "Update";
+    case "retry":
+      return "Retry chapters";
     case "rebuild":
       return "Rebuild EPUB";
     case "metadata":
@@ -401,6 +404,9 @@ export function applyServiceEventPatches(
     if (message !== null) {
       next.message = message;
     }
+    if (isRecord(event.data.error)) {
+      next.error = event.data.error;
+    }
     if (status === "succeeded") {
       next.progress = 100;
     }
@@ -479,6 +485,10 @@ export function mergeActivityJob(
       statusPatch?.message !== undefined
         ? statusPatch.message
         : job.message,
+    error:
+      statusPatch?.error !== undefined
+        ? statusPatch.error
+        : job.error,
     cancel_requested:
       statusPatch?.cancel_requested ?? job.cancel_requested,
     started_at:
@@ -505,6 +515,8 @@ function initialStep(type: string): string {
       return "Preparing download…";
     case "update":
       return "Preparing update…";
+    case "retry":
+      return "Retrying failed chapters…";
     case "rebuild":
       return "Building EPUB from saved chapters…";
     case "metadata":

@@ -29,7 +29,11 @@ from service.wndownloader_service.core.errors import (
 )
 from service.wndownloader_service.core.events import EventSink, JobEvent, JobEventType
 from service.wndownloader_service.core.protocol import SourceAdapter
-from service.wndownloader_service.core.types import NovelMetadata, SourceName
+from service.wndownloader_service.core.types import (
+    ChapterRef,
+    NovelMetadata,
+    SourceName,
+)
 from service.wndownloader_service.models import JobRow, NovelRow
 from service.wndownloader_service.presentation import (
     CoverFetcher,
@@ -42,6 +46,47 @@ logger = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = {"succeeded", "partial", "failed", "cancelled"}
 AdapterFactory = Callable[[str], SourceAdapter]
+
+
+def _attach_diagnostics(
+    context: AppContext,
+    job: JobRow,
+    error: dict[str, Any],
+    novel: NovelRow | None = None,
+) -> dict[str, Any]:
+    """Copy ``error`` with safe job/source/URL/code/log-path diagnostics.
+
+    Only allowlisted metadata is added: never cookies, headers, or prose.
+    """
+    payload = dict(error)
+    details_raw = payload.get("details")
+    details = dict(details_raw) if isinstance(details_raw, dict) else {}
+    existing = details.get("diagnostics")
+    if novel is None and job.novel_id is not None:
+        novel = context.novels.get(job.novel_id)
+    source = (
+        details.get("source")
+        or (novel.source if novel is not None else None)
+        or "unknown"
+    )
+    failing_url = (
+        details.get("url")
+        or details.get("chapter_url")
+        or (novel.source_url if novel is not None else None)
+    )
+    diagnostics: dict[str, Any] = (
+        dict(existing) if isinstance(existing, dict) else {}
+    )
+    diagnostics.setdefault("job_id", job.id)
+    diagnostics.setdefault("source", source)
+    diagnostics.setdefault("url", failing_url)
+    diagnostics.setdefault("code", payload.get("code"))
+    diagnostics.setdefault(
+        "log_path", str(context.config.log_dir / "service.log")
+    )
+    details["diagnostics"] = diagnostics
+    payload["details"] = details
+    return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,17 +203,23 @@ class JobWorker:
         except JobCancelled:
             self._finish(job, "cancelled", message="cancelled")
         except ServiceError as exc:
-            self._finish(job, "failed", error=exc.to_dict(), message=exc.message)
+            error = self._with_diagnostics(job, exc.to_dict())
+            self._record_error_chapter(job, error)
+            self._finish(job, "failed", error=error, message=exc.message)
         except BaseException:
             logger.exception("Job %s failed unexpectedly.", job.id)
-            self._finish(
+            error = self._with_diagnostics(
                 job,
-                "failed",
-                error={
+                {
                     "code": "internal_error",
                     "message": "the job failed unexpectedly.",
                     "retryable": True,
                 },
+            )
+            self._finish(
+                job,
+                "failed",
+                error=error,
                 message="the job failed unexpectedly.",
             )
         else:
@@ -203,16 +254,52 @@ class JobWorker:
             error=error,
             message=message,
         )
+        data: dict[str, Any] = {
+            "type": job.type,
+            "status": status,
+            "message": message,
+        }
+        if error is not None:
+            data["error"] = error
         self.context.events.append(
             "job_finished",
             novel_id=job.novel_id,
             job_id=job.id,
-            data={
-                "type": job.type,
-                "status": status,
-                "message": message,
-            },
+            data=data,
         )
+
+    def _with_diagnostics(
+        self, job: JobRow, error: dict[str, Any]
+    ) -> dict[str, Any]:
+        return _attach_diagnostics(self.context, job, error)
+
+    def _record_error_chapter(
+        self, job: JobRow, error: dict[str, Any]
+    ) -> None:
+        """Persist a fatal chapter failure (for example a challenge) as failed."""
+        if job.novel_id is None:
+            return
+        details = error.get("details")
+        if not isinstance(details, dict):
+            return
+        chapter_id = details.get("chapter_id")
+        if not chapter_id:
+            return
+        try:
+            self.context.chapters.record_failed_chapters(
+                job.novel_id,
+                [
+                    {
+                        "chapter_id": str(chapter_id),
+                        "ordinal": details.get("ordinal"),
+                        "title": details.get("title"),
+                        "source_url": details.get("url"),
+                        "error": error,
+                    }
+                ],
+            )
+        except Exception:
+            logger.exception("Could not record failed chapter for job %s.", job.id)
 
     def _record_event(self, job: JobRow, event: JobEvent) -> None:
         data = dict(event.data)
@@ -233,6 +320,8 @@ class JobWorker:
                 total=total,
                 message=f"{completed}/{total} chapters",
             )
+        if event.event == "chapter_failed" and job.novel_id is not None:
+            self._record_failed_event(job, event.data)
         self.context.events.append(
             "job_event",
             novel_id=job.novel_id,
@@ -244,6 +333,30 @@ class JobWorker:
                 "timestamp": event.timestamp,
             },
         )
+
+    def _record_failed_event(self, job: JobRow, data: dict[str, Any]) -> None:
+        """Persist each failed chapter immediately, including before a challenge."""
+        chapter_id = data.get("chapter_id")
+        if not chapter_id or job.novel_id is None:
+            return
+        try:
+            self.context.chapters.record_failed_chapters(
+                job.novel_id,
+                [
+                    {
+                        "chapter_id": str(chapter_id),
+                        "ordinal": data.get("ordinal"),
+                        "title": data.get("title"),
+                        "error": data.get("error"),
+                    }
+                ],
+            )
+        except Exception:
+            logger.exception(
+                "Could not record failed chapter %s for job %s.",
+                chapter_id,
+                job.id,
+            )
 
 
 class ServiceJobExecutor:
@@ -279,7 +392,7 @@ class ServiceJobExecutor:
             return self._run_check(job, novel, sink, cancel)
         if job.type == "metadata":
             return self._refresh_metadata(novel)
-        if job.type not in {"download", "update", "rebuild"}:
+        if job.type not in {"download", "update", "retry", "rebuild"}:
             raise ServiceError(
                 "unsupported job type.",
                 details={"job_id": job.id, "type": job.type},
@@ -298,35 +411,144 @@ class ServiceJobExecutor:
             "css_file": _absolute_css(self.context, novel),
             "epub_filename": novel.epub_filename,
             "rebuild_files": lambda: self._resolve_rebuild_files(novel, payload),
+            "log_path": str(self.context.config.log_dir / "service.log"),
         }
         if self.epub_builder is not None:
             engine_options["epub_builder"] = self.epub_builder
         engine = Engine(**engine_options)
-        if job.type == "download":
-            result = engine.download_selection(
-                novel.source_url,
-                source=novel.source,
-                start=int(payload.get("start", 1)),
-                max_chapters=_optional_int(payload.get("max_chapters")),
-                volumes=_optional_volumes(payload.get("volumes")),
-                include_locked=bool(payload.get("include_locked", False)),
-                force=bool(payload.get("force", False)),
-                build=bool(payload.get("build", True)),
-            )
-        elif job.type == "update":
-            result = engine.update_new(
-                novel.source_url,
-                source=novel.source,
-                build=bool(payload.get("build", True)),
-            )
-        else:
-            result = engine.rebuild(
-                metadata, build=bool(payload.get("build", True))
-            )
+        try:
+            if job.type == "download":
+                result = engine.download_selection(
+                    novel.source_url,
+                    source=novel.source,
+                    start=int(payload.get("start", 1)),
+                    max_chapters=_optional_int(payload.get("max_chapters")),
+                    volumes=_optional_volumes(payload.get("volumes")),
+                    include_locked=bool(payload.get("include_locked", False)),
+                    force=bool(payload.get("force", False)),
+                    build=bool(payload.get("build", True)),
+                )
+            elif job.type == "update":
+                result = engine.update_new(
+                    novel.source_url,
+                    source=novel.source,
+                    build=bool(payload.get("build", True)),
+                )
+            elif job.type == "retry":
+                chapter_ids = _chapter_ids(payload)
+                result = engine.retry_chapters(
+                    metadata,
+                    chapter_ids,
+                    build=bool(payload.get("build", True)),
+                    fallback_refs=self._fallback_refs(novel, chapter_ids),
+                )
+            else:
+                result = engine.rebuild(
+                    metadata, build=bool(payload.get("build", True))
+                )
+        except BaseException:
+            # Partial progress is already in the manifest; project it into the
+            # database so the UI shows saved chapters after a challenge/crash.
+            self._sync_chapters(novel)
+            raise
 
         self._sync_chapters(novel)
+        self._record_failed_chapters(novel, result)
         self._store_epub(novel, result)
+        self._settle_update_state(novel, result)
         return _execution(result)
+
+    def _fallback_refs(
+        self, novel: NovelRow, chapter_ids: list[str]
+    ) -> list[ChapterRef]:
+        """Resolve retry targets from database rows for non-indexed sources."""
+        if not chapter_ids:
+            return []
+        wanted = set(chapter_ids)
+        rows = {
+            row.source_chapter_id: row
+            for row in self.context.chapters.all_for_novel(novel.id)
+            if row.source_chapter_id in wanted
+        }
+        refs: list[ChapterRef] = []
+        for chapter_id in chapter_ids:
+            row = rows.get(chapter_id)
+            if row is None:
+                continue
+            refs.append(
+                ChapterRef(
+                    source_chapter_id=row.source_chapter_id,
+                    ordinal=row.ordinal,
+                    volume=row.volume,
+                    chapter_number=row.chapter_number,
+                    title=row.title,
+                    source_url=row.source_url,
+                    is_locked=row.is_locked,
+                )
+            )
+        return refs
+
+    def _record_failed_chapters(
+        self, novel: NovelRow, result: JobResult
+    ) -> None:
+        entries = failed_chapter_details(result)
+        if not entries:
+            return
+        try:
+            self.context.chapters.record_failed_chapters(novel.id, entries)
+        except Exception:
+            logger.exception(
+                "Could not record failed chapters for novel %s.", novel.id
+            )
+
+    def _settle_update_state(
+        self, novel: NovelRow, result: JobResult
+    ) -> None:
+        """Clear stale "updates available" state after a complete update.
+
+        A partial update deliberately leaves the check result in place so the
+        user can retry it. Once every chapter is complete (for example after a
+        successful retry), the old new-chapter list would be misleading, so
+        the novel is reported up to date without running another network check.
+        """
+        if result.mode not in {"update_new", "retry_chapters"}:
+            return
+        if result.status != "complete":
+            return
+        current = self.context.novels.require(novel.id)
+        if current.status != "updates_available":
+            return
+        counts = self.context.chapters.counts(novel.id)
+        if any(
+            counts.get(state, 0) > 0
+            for state in ("pending", "queued", "downloading", "failed", "missing")
+        ):
+            return
+        complete = counts.get("complete", 0)
+        self.context.novels.update(
+            novel.id,
+            status="up_to_date",
+            last_update_result_json={
+                "status": "up_to_date",
+                "up_to_date": True,
+                "checked_at": current.last_checked_at,
+                "next_check_at": current.next_check_at,
+                "new": [],
+                "removed": [],
+                "reordered": [],
+                "reactivated": [],
+                "unchanged": [],
+                "counts": {
+                    "new": 0,
+                    "removed": 0,
+                    "reordered": 0,
+                    "reactivated": 0,
+                    "unchanged": complete,
+                    "remote": complete,
+                    "local": complete,
+                },
+            },
+        )
 
     def _run_check(
         self,
@@ -374,7 +596,7 @@ class ServiceJobExecutor:
             )
             raise
         except Exception as exc:
-            error = (
+            base_error = (
                 exc.to_dict()
                 if isinstance(exc, ServiceError)
                 else {
@@ -382,6 +604,9 @@ class ServiceJobExecutor:
                     "message": "the update check failed unexpectedly.",
                     "retryable": True,
                 }
+            )
+            error = _attach_diagnostics(
+                self.context, job, base_error, novel=novel
             )
             record_check_failure(self.context, novel, error)
             self.context.events.append(
@@ -636,6 +861,20 @@ def _optional_json_object(value: str) -> dict[str, Any]:
     except ValueError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _chapter_ids(payload: dict[str, Any]) -> list[str]:
+    raw = payload.get("chapter_ids")
+    if not isinstance(raw, list):
+        return []
+    chapter_ids: list[str] = []
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, (str, int)):
+            continue
+        text = str(item).strip()
+        if text and text not in chapter_ids:
+            chapter_ids.append(text)
+    return chapter_ids
 
 
 def _optional_int(value: object) -> int | None:

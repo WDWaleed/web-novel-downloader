@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
 import httpx
 
-from service.wndownloader_service.core.errors import SourceError
+from service.wndownloader_service.core.errors import ChallengeRequired, SourceError
 from service.wndownloader_service.core.types import (
     ChapterContent,
     ChapterRef,
@@ -67,11 +68,15 @@ class FakeAdapter:
         *,
         name: SourceName = "novelight",
         fail_ids: set[str] | None = None,
+        challenge_ids: set[str] | None = None,
+        on_fetch: Callable[[ChapterRef], None] | None = None,
     ) -> None:
         self.name = name
         self.metadata = metadata or fixture_metadata()
         self.chapters = list(fixture_chapters() if chapters is None else chapters)
         self.fail_ids = set(fail_ids or ())
+        self.challenge_ids = set(challenge_ids or ())
+        self.on_fetch = on_fetch
         self.fetched: list[str] = []
         self.metadata_calls = 0
         self.index_calls = 0
@@ -111,6 +116,13 @@ class FakeAdapter:
     def fetch_chapter(self, ref: ChapterRef) -> ChapterContent:
         self.chapter_calls += 1
         self.fetched.append(ref.source_chapter_id)
+        if self.on_fetch is not None:
+            self.on_fetch(ref)
+        if ref.source_chapter_id in self.challenge_ids:
+            raise ChallengeRequired(
+                "A human verification challenge is required.",
+                details={"url": ref.source_url},
+            )
         if ref.source_chapter_id in self.fail_ids:
             raise SourceError(
                 "chapter failed",

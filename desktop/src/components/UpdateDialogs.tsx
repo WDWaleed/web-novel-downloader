@@ -4,15 +4,18 @@ import {
   Hammer,
   LoaderCircle,
   RefreshCw,
+  ShieldAlert,
   X,
 } from "lucide-react";
 
 import type { Job, Novel } from "../api/types";
 import { pluralize } from "../lib/format";
+import { jobErrorFor } from "../lib/job-error";
 import {
   parseFailedChapters,
   updateResultForNovel,
 } from "../lib/update-check";
+import { JobDiagnosticsPanel } from "./JobDiagnosticsPanel";
 
 interface UpdateConfirmDialogProps {
   open: boolean;
@@ -199,6 +202,14 @@ export function UpdatePartialDialog({
   const failedLabel = `${failedCount} new ${pluralize(failedCount, "chapter")}`;
   const retained =
     typeof result.retained_epub === "string" && result.retained_epub.length > 0;
+  const isRetry = job.type === "retry";
+  const diagnostics =
+    jobErrorFor(job)?.diagnostics ??
+    failedChapters.find((chapter) => chapter.diagnostics)?.diagnostics ??
+    null;
+  const challenge =
+    jobErrorFor(job)?.code === "challenge_required" ||
+    failedChapters.some((chapter) => chapter.errorCode === "challenge_required");
 
   return (
     <Dialog.Root
@@ -215,7 +226,7 @@ export function UpdatePartialDialog({
           <div className="dialog-heading">
             <div>
               <Dialog.Title className="dialog-title">
-                Update partially failed
+                {isRetry ? "Retry partially failed" : "Update partially failed"}
               </Dialog.Title>
               <Dialog.Description className="dialog-description">
                 {failedLabel} could not be downloaded. The job was marked
@@ -249,10 +260,31 @@ export function UpdatePartialDialog({
                   {chapter.errorMessage ? (
                     <small>{chapter.errorMessage}</small>
                   ) : null}
+                  {chapter.errorCode ? (
+                    <code className="update-failed-code">
+                      {chapter.errorCode}
+                    </code>
+                  ) : null}
                 </li>
               ))}
             </ul>
           ) : null}
+
+          {challenge ? (
+            <div className="update-challenge-note" role="alert">
+              <ShieldAlert aria-hidden="true" />
+              <div>
+                <strong>Browser verification required</strong>
+                <p>
+                  The source asked for a browser verification. Complete it in a
+                  browser, then retry the failed chapters. CAPTCHAs are never
+                  solved automatically.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          <JobDiagnosticsPanel diagnostics={diagnostics} />
 
           <div className="cancel-keep-note">
             <strong>Chapters that already saved stay in the library.</strong>

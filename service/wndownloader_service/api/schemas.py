@@ -374,6 +374,29 @@ class UpdateRequest(ApiModel):
     build: bool = True
 
 
+class RetryRequest(ApiModel):
+    chapter_ids: list[str] | None = Field(default=None, max_length=1000)
+    build: bool | None = None
+
+    @field_validator("chapter_ids")
+    @classmethod
+    def _clean_chapter_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for item in value:
+            text = item.strip()
+            if not text:
+                continue
+            if len(text) > 200:
+                raise ValueError("chapter IDs must be 200 characters or fewer.")
+            if text not in cleaned:
+                cleaned.append(text)
+        if not cleaned:
+            raise ValueError("provide at least one chapter ID to retry.")
+        return cleaned
+
+
 class RebuildRequest(ApiModel):
     build: bool = True
     start: int | None = Field(default=None, ge=1)

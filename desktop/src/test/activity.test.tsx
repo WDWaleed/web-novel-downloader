@@ -885,4 +885,251 @@ describe("activity screen", () => {
       expect(screen.queryByRole("dialog", { name: "Cancel job?" })).not.toBeInTheDocument(),
     );
   });
+
+  it("resumes interrupted jobs, retries only failed chapter IDs, and shows diagnostics", async () => {
+    const diagnostics = {
+      job_id: "partial-1",
+      source: "novelight",
+      url: "https://novelight.net/novel/42/chapter/5",
+      code: "source_error",
+      log_path: "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\logs\\service.log",
+    };
+    const cancelled = makeJob({
+      id: "cancel-1",
+      type: "check",
+      status: "cancelled",
+      message: "cancelled before it started",
+      created_at: "2026-12-16T12:07:00Z",
+      finished_at: "2026-12-16T12:08:30Z",
+    });
+    const partial = makeJob({
+      id: "partial-1",
+      type: "update",
+      status: "partial",
+      novel_id: "novel-1",
+      created_at: "2026-12-16T12:09:00Z",
+      finished_at: "2026-12-16T12:10:00Z",
+      result: {
+        status: "partial",
+        failed: 1,
+        retained_epub: "C:\\Library\\novels\\novel-1\\Fixture Novel.epub",
+        failed_chapters: [
+          {
+            chapter_id: "ch-5",
+            ordinal: 5,
+            title: "Chapter 5",
+            error: {
+              code: "source_error",
+              message: "chapter failed",
+              retryable: true,
+              details: { diagnostics },
+            },
+          },
+        ],
+      },
+    });
+    const interrupted = makeJob({
+      id: "interrupted-1",
+      type: "download",
+      status: "failed",
+      novel_id: "novel-1",
+      created_at: "2026-12-16T12:11:00Z",
+      finished_at: "2026-12-16T12:12:00Z",
+      message: "interrupted by service restart",
+      error: {
+        code: "job_interrupted",
+        message: "interrupted by service restart",
+        retryable: true,
+      },
+    });
+    serveActivity([cancelled, partial, interrupted]);
+    const retryCalls: Array<{ id: string; body: unknown }> = [];
+    server.use(
+      http.post(
+        `${SERVICE_ENDPOINT}/api/jobs/cancel-1/retry`,
+        async ({ request }) => {
+          retryCalls.push({ id: "cancel-1", body: await request.json() });
+          return HttpResponse.json(
+            makeJob({
+              id: "job-resume",
+              type: "check",
+              status: "queued",
+              novel_id: "novel-1",
+            }),
+            { status: 202 },
+          );
+        },
+      ),
+      http.post(
+        `${SERVICE_ENDPOINT}/api/jobs/partial-1/retry`,
+        async ({ request }) => {
+          retryCalls.push({ id: "partial-1", body: await request.json() });
+          return HttpResponse.json(
+            makeJob({
+              id: "job-retry-failed",
+              type: "retry",
+              status: "queued",
+              novel_id: "novel-1",
+            }),
+            { status: 202 },
+          );
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderApp({ route: "/activity" });
+
+    const cancelledCard = await waitFor(() =>
+      jobCard("Recent", "Update check for Fixture Novel"),
+    );
+    await user.click(
+      within(cancelledCard).getByRole("button", {
+        name: "Resume Update check for Fixture Novel",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "Resume queued for Fixture Novel. New job job-resume.",
+      ),
+    ).toBeInTheDocument();
+    expect(retryCalls[0]).toEqual({ id: "cancel-1", body: {} });
+
+    const partialCard = jobCard("Recent", "Update for Fixture Novel");
+    expect(within(partialCard).getByText("partial-1")).toBeInTheDocument();
+    expect(within(partialCard).getByText("source_error")).toBeInTheDocument();
+    expect(
+      within(partialCard).getByText(
+        "https://novelight.net/novel/42/chapter/5",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(partialCard).getByRole("button", { name: "Open log" }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(partialCard).getByRole("button", {
+        name: "Retry failed Update for Fixture Novel",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "Retry queued for Fixture Novel. New job job-retry-failed.",
+      ),
+    ).toBeInTheDocument();
+    expect(retryCalls[1]).toEqual({
+      id: "partial-1",
+      body: { chapter_ids: ["ch-5"], build: true },
+    });
+
+    const interruptedCard = jobCard("Recent", "Download for Fixture Novel");
+    expect(
+      within(interruptedCard).getByRole("button", {
+        name: "Resume Download for Fixture Novel",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("routes a challenge_required job through browser verification and retries after confirmation", async () => {
+    const diagnostics = {
+      job_id: "challenge-job",
+      source: "fenrirealm",
+      url: "https://fenrirealm.com/novel/42/chapter/3",
+      code: "challenge_required",
+      log_path: "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\logs\\service.log",
+    };
+    const challengeJob = makeJob({
+      id: "challenge-job",
+      type: "download",
+      status: "failed",
+      novel_id: "novel-1",
+      created_at: "2026-12-16T12:13:00Z",
+      finished_at: "2026-12-16T12:14:00Z",
+      message: "Browser verification required.",
+      error: {
+        code: "challenge_required",
+        message: "The source requires browser verification.",
+        retryable: true,
+        details: {
+          chapter_id: "ch-3",
+          ordinal: 3,
+          title: "Chapter 3",
+          diagnostics,
+        },
+      },
+    });
+    serveActivity([challengeJob]);
+    const retryCalls: unknown[] = [];
+    server.use(
+      http.post(
+        `${SERVICE_ENDPOINT}/api/jobs/challenge-job/retry`,
+        async ({ request }) => {
+          retryCalls.push(await request.json());
+          return HttpResponse.json(
+            makeJob({
+              id: "job-challenge-resume",
+              type: "download",
+              status: "queued",
+              novel_id: "novel-1",
+            }),
+            { status: 202 },
+          );
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderApp({ route: "/activity" });
+
+    const card = await waitFor(() =>
+      jobCard("Recent", "Download for Fixture Novel"),
+    );
+    expect(
+      within(card).getByText(/Browser verification required/),
+    ).toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: /Retry Download/ }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(card).getByRole("button", { name: "Verify in browser" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Browser verification required",
+    });
+    expect(
+      within(dialog).getByText("The source requires browser verification."),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/never solves CAPTCHAs automatically/),
+    ).toBeInTheDocument();
+    const diagnosticsGroup = within(dialog).getByRole("group", {
+      name: "Failure diagnostics",
+    });
+    expect(within(diagnosticsGroup).getByText("challenge-job")).toBeInTheDocument();
+    expect(within(diagnosticsGroup).getByText("fenrirealm")).toBeInTheDocument();
+    expect(
+      within(diagnosticsGroup).getByText("challenge_required"),
+    ).toBeInTheDocument();
+    expect(
+      within(diagnosticsGroup).getByText(
+        "https://fenrirealm.com/novel/42/chapter/3",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Stopped at #3 — Chapter 3")).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Retry when verified" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Retry queued for Fixture Novel. New job job-challenge-resume.",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(retryCalls).toHaveLength(1));
+    expect(retryCalls[0]).toEqual({});
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Browser verification required" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
 });

@@ -949,19 +949,20 @@ describe("novel detail", () => {
     });
     const retryJob = makeJob({
       id: "job-retry-actions",
-      type: "update",
+      type: "retry",
       status: "running",
       novel_id: novel.id,
     });
     let updateCalls = 0;
+    let retryCalls = 0;
     let rebuildCalls = 0;
-    const rebuildPayloads: unknown[] = [];
+    const retryPayloads: unknown[] = [];
     server.use(
       http.post(`${novelUrl(novel.id)}/update`, () => {
         updateCalls += 1;
         return HttpResponse.json(
           makeJob({
-            id: updateCalls === 1 ? partialJob.id : retryJob.id,
+            id: partialJob.id,
             type: "update",
             status: "queued",
             novel_id: novel.id,
@@ -970,14 +971,14 @@ describe("novel detail", () => {
         );
       }),
       http.post(
-        `${novelUrl(novel.id)}/rebuild`,
+        `${SERVICE_ENDPOINT}/api/jobs/${partialJob.id}/retry`,
         async ({ request }) => {
-          rebuildCalls += 1;
-          rebuildPayloads.push(await request.json());
+          retryCalls += 1;
+          retryPayloads.push(await request.json());
           return HttpResponse.json(
             makeJob({
-              id: "job-rebuild-actions",
-              type: "rebuild",
+              id: retryJob.id,
+              type: "retry",
               status: "queued",
               novel_id: novel.id,
             }),
@@ -985,6 +986,18 @@ describe("novel detail", () => {
           );
         },
       ),
+      http.post(`${novelUrl(novel.id)}/rebuild`, () => {
+        rebuildCalls += 1;
+        return HttpResponse.json(
+          makeJob({
+            id: "job-rebuild-actions",
+            type: "rebuild",
+            status: "queued",
+            novel_id: novel.id,
+          }),
+          { status: 202 },
+        );
+      }),
       http.get(`${SERVICE_ENDPOINT}/api/jobs/${partialJob.id}`, () =>
         HttpResponse.json(makeJobDetail(partialJob, [])),
       ),
@@ -1012,9 +1025,140 @@ describe("novel detail", () => {
     );
 
     expect(await screen.findByText("Retry queued.")).toBeInTheDocument();
-    await waitFor(() => expect(updateCalls).toBe(2));
+    await waitFor(() => expect(retryCalls).toBe(1));
+    expect(retryPayloads[0]).toEqual({
+      chapter_ids: ["ch-2"],
+      build: true,
+    });
+    expect(updateCalls).toBe(1);
     expect(rebuildCalls).toBe(0);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("routes a challenge failure to browser verification and resumes after confirmation", async () => {
+    const user = userEvent.setup();
+    const novel = makeNovel({
+      id: "challenge-saga",
+      title: "Challenge Saga",
+      chapter_count: 3,
+      counts: { complete: 1, failed: 1 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+    const diagnostics = {
+      job_id: "job-challenge",
+      source: "novelight",
+      url: "https://novelight.net/novel/42/chapter/2",
+      code: "challenge_required",
+      log_path: "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\logs\\service.log",
+    };
+    const challengeJob = makeJob({
+      id: "job-challenge",
+      type: "update",
+      status: "failed",
+      novel_id: novel.id,
+      message: "Browser verification required.",
+      error: {
+        code: "challenge_required",
+        message: "The source requires browser verification.",
+        retryable: true,
+        details: {
+          chapter_id: "ch-2",
+          ordinal: 2,
+          title: "Chapter 2",
+          diagnostics,
+        },
+      },
+    });
+    const resumedJob = makeJob({
+      id: "job-after-verify",
+      type: "update",
+      status: "running",
+      novel_id: novel.id,
+      started_at: new Date().toISOString(),
+    });
+    const retryCalls: unknown[] = [];
+    server.use(
+      http.post(`${novelUrl(novel.id)}/update`, () =>
+        HttpResponse.json(
+          makeJob({
+            id: challengeJob.id,
+            type: "update",
+            status: "queued",
+            novel_id: novel.id,
+          }),
+          { status: 202 },
+        ),
+      ),
+      http.get(`${SERVICE_ENDPOINT}/api/jobs/${challengeJob.id}`, () =>
+        HttpResponse.json(makeJobDetail(challengeJob, [])),
+      ),
+      http.post(
+        `${SERVICE_ENDPOINT}/api/jobs/${challengeJob.id}/retry`,
+        async ({ request }) => {
+          retryCalls.push(await request.json());
+          return HttpResponse.json(
+            makeJob({
+              id: resumedJob.id,
+              type: "update",
+              status: "queued",
+              novel_id: novel.id,
+            }),
+            { status: 202 },
+          );
+        },
+      ),
+      http.get(`${SERVICE_ENDPOINT}/api/jobs/${resumedJob.id}`, () =>
+        HttpResponse.json(makeJobDetail(resumedJob, [])),
+      ),
+    );
+
+    renderApp({ route: "/novels/challenge-saga" });
+
+    await screen.findByRole("heading", { level: 2, name: "Challenge Saga" });
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    const confirm = await screen.findByRole("dialog", {
+      name: "Update Challenge Saga?",
+    });
+    await user.click(
+      within(confirm).getByRole("button", { name: "Start update" }),
+    );
+
+    const challenge = await screen.findByRole("dialog", {
+      name: "Browser verification required",
+    });
+    expect(
+      within(challenge).getByText("The source requires browser verification."),
+    ).toBeInTheDocument();
+    expect(within(challenge).getByText(/Stopped at #2 — Chapter 2/)).toBeInTheDocument();
+    expect(within(challenge).getByText(/never solves CAPTCHAs automatically/)).toBeInTheDocument();
+    expect(within(challenge).getByText("job-challenge")).toBeInTheDocument();
+    expect(within(challenge).getByText("novelight")).toBeInTheDocument();
+    expect(
+      within(challenge).getByText("https://novelight.net/novel/42/chapter/2"),
+    ).toBeInTheDocument();
+    expect(
+      within(challenge).getByText(
+        "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\logs\\service.log",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(challenge).getByRole("button", { name: "Open log" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(challenge).getByRole("button", { name: "Retry when verified" }),
+    );
+
+    expect(await screen.findByText("Retry queued.")).toBeInTheDocument();
+    await waitFor(() => expect(retryCalls).toHaveLength(1));
+    expect(retryCalls[0]).toEqual({});
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Browser verification required" }),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("rebuilds anyway from the partial failure sheet", async () => {

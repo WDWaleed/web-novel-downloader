@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import unittest
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,8 @@ from service.wndownloader_service.config import (
     ServiceConfig,
 )
 from service.wndownloader_service.context import AppContext
+from service.wndownloader_service.db import Database
+from service.wndownloader_service.recovery import enqueue_job_retry
 from service.wndownloader_service.worker import JobWorker, ServiceJobExecutor
 from tests.service.api_helpers import (
     TOKEN,
@@ -69,6 +72,14 @@ class UpdateIntegrationTests(unittest.TestCase):
         )
         self.novel_dir = self.context.files.novel_dir(self.novel.id)
 
+    def new_context(self) -> AppContext:
+        context = AppContext.create(
+            self.config, Database(self.config.database_path)
+        )
+        context.initialize()
+        self.addCleanup(context.close)
+        return context
+
     def run_job(
         self,
         job_type: str,
@@ -76,6 +87,7 @@ class UpdateIntegrationTests(unittest.TestCase):
         *,
         builder: RecordingEpubBuilder | None = None,
         payload: dict[str, Any] | None = None,
+        prepare_job: Callable[[str], None] | None = None,
     ) -> str:
         executor = ServiceJobExecutor(
             self.context,
@@ -86,8 +98,29 @@ class UpdateIntegrationTests(unittest.TestCase):
         job = self.context.jobs.create(
             job_type, novel_id=self.novel.id, payload=payload or {}
         )
+        if prepare_job is not None:
+            prepare_job(job.id)
         self.assertTrue(worker.run_once())
         return job.id
+
+    def run_enqueued(
+        self,
+        context: AppContext,
+        job_id: str,
+        adapter: FakeAdapter,
+        *,
+        builder: RecordingEpubBuilder | None = None,
+    ) -> None:
+        executor = ServiceJobExecutor(
+            context,
+            adapter_factory=FakeFactory(adapter),
+            epub_builder=builder,
+        )
+        worker = JobWorker(context, executor=executor, poll_interval=0.01)
+        self.assertTrue(worker.run_once())
+        self.assertNotIn(
+            context.jobs.require(job_id).status, {"queued", "running"}
+        )
 
     def seed(self, count: int = 3, payload: bytes = b"old-good-epub") -> RecordingEpubBuilder:
         builder = RecordingEpubBuilder(payload)
@@ -387,6 +420,248 @@ class UpdateIntegrationTests(unittest.TestCase):
             ]
             self.assertEqual(len(chapter_names), 1000)
             self.assertIn("Chapter 1000", archive.read(chapter_names[-1]).decode("utf-8"))
+
+    def test_cancel_mid_download_is_recoverable_and_resume_skips_cached(self) -> None:
+        adapter = FakeAdapter(chapters=fixture_chapters(3))
+        builder = RecordingEpubBuilder(b"cancelled")
+        job_id = self.run_job(
+            "download",
+            adapter,
+            builder=builder,
+            prepare_job=lambda active_id: setattr(
+                adapter,
+                "on_fetch",
+                lambda ref: self.context.jobs.request_cancel(active_id)
+                if ref.source_chapter_id == "1"
+                else None,
+            ),
+        )
+
+        cancelled = self.context.jobs.require(job_id)
+        self.assertEqual(cancelled.status, "cancelled")
+        self.assertEqual(adapter.fetched, ["1"])
+        self.assertEqual(builder.calls, [])
+        saved = self.context.chapters.get_by_source_id(self.novel.id, "1")
+        assert saved is not None
+        self.assertEqual(saved.state, "complete")
+
+        resumed_job = enqueue_job_retry(self.context, job_id)
+        self.assertEqual(resumed_job.type, "download")
+        self.assertEqual(resumed_job.status, "queued")
+        queued_event = self.context.events.events_after(0)[-1]
+        self.assertEqual(queued_event.type, "job_queued")
+        queued_data = json.loads(queued_event.data_json)
+        self.assertEqual(queued_data["mode"], "resume")
+        self.assertEqual(queued_data["retry_of"], job_id)
+
+        retry_adapter = FakeAdapter(chapters=fixture_chapters(3))
+        resumed_builder = RecordingEpubBuilder(b"resumed-epub")
+        self.run_enqueued(
+            self.context, resumed_job.id, retry_adapter, builder=resumed_builder
+        )
+
+        finished = self.context.jobs.require(resumed_job.id)
+        self.assertEqual(finished.status, "succeeded")
+        self.assertEqual(retry_adapter.fetched, ["2", "3"])
+        self.assertEqual(
+            [Path(path).name for path in resumed_builder.calls[-1]["chapter_files"]],
+            ["chapter_0001.html", "chapter_0002.html", "chapter_0003.html"],
+        )
+        self.assertEqual(self.stored_epub_path().read_bytes(), b"resumed-epub")
+
+    def test_restart_recovers_running_job_and_reconciles_manifest(self) -> None:
+        self.seed(2, b"seeded-epub")
+        self.context.chapters.mark_missing(self.novel.id, "1")
+        running = self.context.jobs.create(
+            "download", novel_id=self.novel.id, payload={}
+        )
+        claimed = self.context.jobs.claim_next()
+        assert claimed is not None
+        self.assertEqual(claimed.id, running.id)
+
+        restarted = self.new_context()
+        recovered = restarted.jobs.require(running.id)
+        self.assertEqual(recovered.status, "failed")
+        self.assertIn("restart", recovered.message or "")
+        error = json.loads(recovered.error_json or "{}")
+        self.assertEqual(error["code"], "job_interrupted")
+        self.assertTrue(error["retryable"])
+        diagnostics = error["details"]["diagnostics"]
+        self.assertEqual(diagnostics["job_id"], running.id)
+        self.assertEqual(diagnostics["source"], "novelight")
+        self.assertEqual(diagnostics["url"], self.novel.source_url)
+        self.assertEqual(diagnostics["code"], "job_interrupted")
+        self.assertEqual(
+            diagnostics["log_path"],
+            str(self.config.log_dir / "service.log"),
+        )
+        reconciled = restarted.chapters.get_by_source_id(self.novel.id, "1")
+        assert reconciled is not None
+        self.assertEqual(reconciled.state, "complete")
+
+        resumed_job = enqueue_job_retry(restarted, running.id)
+        self.assertEqual(resumed_job.type, "download")
+        retry_adapter = FakeAdapter(chapters=fixture_chapters(3))
+        builder = RecordingEpubBuilder(b"resumed-after-restart")
+        self.run_enqueued(
+            restarted, resumed_job.id, retry_adapter, builder=builder
+        )
+
+        finished = restarted.jobs.require(resumed_job.id)
+        self.assertEqual(finished.status, "succeeded")
+        self.assertEqual(retry_adapter.fetched, ["3"])
+        completed = [
+            row.source_chapter_id
+            for row in restarted.chapters.all_for_novel(self.novel.id)
+            if row.state == "complete"
+        ]
+        self.assertEqual(completed, ["1", "2", "3"])
+        self.assertEqual(
+            self.stored_epub_path().read_bytes(), b"resumed-after-restart"
+        )
+
+    def test_failed_update_retry_targets_only_failed_ids_and_clears_partial(self) -> None:
+        self.seed(3, b"old-good-epub")
+        check_id = self.run_job(
+            "check", FakeAdapter(chapters=fixture_chapters(6))
+        )
+        self.assertEqual(self.context.jobs.require(check_id).status, "succeeded")
+        self.assertEqual(
+            self.context.novels.require(self.novel.id).status,
+            "updates_available",
+        )
+        failed_update = FakeAdapter(
+            chapters=fixture_chapters(6), fail_ids={"5"}
+        )
+        unused_builder = RecordingEpubBuilder(b"should-not-build")
+        first_id = self.run_job("update", failed_update, builder=unused_builder)
+
+        first = self.context.jobs.require(first_id)
+        self.assertEqual(first.status, "partial")
+        self.assertEqual(unused_builder.calls, [])
+        failed_row = self.context.chapters.get_by_source_id(self.novel.id, "5")
+        assert failed_row is not None
+        self.assertEqual(failed_row.state, "failed")
+        self.assertEqual(failed_row.error, "chapter failed")
+        self.assertEqual(self.stored_epub_path().read_bytes(), b"old-good-epub")
+
+        retry_job = enqueue_job_retry(self.context, first_id)
+        self.assertEqual(retry_job.type, "retry")
+        self.assertEqual(
+            json.loads(retry_job.payload_json),
+            {"chapter_ids": ["5"], "build": True},
+        )
+        queued_event = self.context.events.events_after(0)[-1]
+        self.assertEqual(queued_event.type, "job_queued")
+        queued_data = json.loads(queued_event.data_json)
+        self.assertEqual(queued_data["mode"], "retry_failed")
+        self.assertEqual(queued_data["retry_of"], first_id)
+
+        retry_adapter = FakeAdapter(chapters=fixture_chapters(6))
+        self.run_enqueued(self.context, retry_job.id, retry_adapter)
+
+        finished = self.context.jobs.require(retry_job.id)
+        self.assertEqual(finished.status, "succeeded")
+        result = json.loads(finished.result_json or "{}")
+        self.assertEqual(result["mode"], "retry_chapters")
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual((result["saved"], result["failed"]), (1, 0))
+        self.assertEqual(retry_adapter.fetched, ["5"])
+        self.assertEqual(retry_adapter.chapter_calls, 1)
+
+        novel = self.context.novels.require(self.novel.id)
+        self.assertEqual(novel.status, "up_to_date")
+        latest = json.loads(novel.last_update_result_json or "{}")
+        self.assertEqual(latest["status"], "up_to_date")
+        self.assertEqual(latest["new"], [])
+        rows = self.context.chapters.all_for_novel(self.novel.id)
+        self.assertEqual(
+            [(row.source_chapter_id, row.state, row.error) for row in rows],
+            [(str(index), "complete", None) for index in range(1, 7)],
+        )
+        with zipfile.ZipFile(self.stored_epub_path()) as archive:
+            names = sorted(
+                name
+                for name in archive.namelist()
+                if name.startswith("EPUB/text/ch") and name.endswith(".xhtml")
+            )
+            self.assertEqual(len(names), 6)
+
+    def test_challenge_propagates_diagnostics_and_records_failures(self) -> None:
+        adapter = FakeAdapter(
+            chapters=fixture_chapters(3),
+            fail_ids={"1"},
+            challenge_ids={"2"},
+        )
+        builder = RecordingEpubBuilder(b"must-not-build")
+        job_id = self.run_job("download", adapter, builder=builder)
+
+        failed = self.context.jobs.require(job_id)
+        self.assertEqual(failed.status, "failed")
+        self.assertEqual(
+            failed.message, "A human verification challenge is required."
+        )
+        error = json.loads(failed.error_json or "{}")
+        self.assertEqual(error["code"], "challenge_required")
+        self.assertTrue(error["retryable"])
+        details = error["details"]
+        self.assertEqual(details["chapter_id"], "2")
+        self.assertEqual(details["ordinal"], 2)
+        self.assertEqual(details["title"], "Chapter 2")
+        diagnostics = details["diagnostics"]
+        self.assertEqual(
+            set(diagnostics), {"job_id", "source", "url", "code", "log_path"}
+        )
+        self.assertEqual(diagnostics["job_id"], job_id)
+        self.assertEqual(diagnostics["source"], "novelight")
+        self.assertEqual(diagnostics["url"], "https://novelight.net/chapter/2")
+        self.assertEqual(diagnostics["code"], "challenge_required")
+        self.assertEqual(
+            diagnostics["log_path"],
+            str(self.config.log_dir / "service.log"),
+        )
+        self.assertEqual(adapter.fetched, ["1", "2"])
+        self.assertEqual(builder.calls, [])
+        finished_event = self.context.events.events_after(0)[-1]
+        self.assertEqual(finished_event.type, "job_finished")
+        self.assertEqual(
+            json.loads(finished_event.data_json)["error"]["code"],
+            "challenge_required",
+        )
+
+        prior_failure = self.context.chapters.get_by_source_id(self.novel.id, "1")
+        challenge = self.context.chapters.get_by_source_id(self.novel.id, "2")
+        assert prior_failure is not None
+        assert challenge is not None
+        self.assertEqual(prior_failure.state, "failed")
+        self.assertEqual(prior_failure.error, "chapter failed")
+        self.assertEqual(challenge.state, "failed")
+        self.assertEqual(
+            challenge.error, "A human verification challenge is required."
+        )
+
+        resumed = enqueue_job_retry(self.context, job_id)
+        self.assertEqual(resumed.type, "download")
+        queued_event = self.context.events.events_after(0)[-1]
+        self.assertEqual(
+            json.loads(queued_event.data_json)["mode"], "resume"
+        )
+        resumed_adapter = FakeAdapter(chapters=fixture_chapters(3))
+        resumed_builder = RecordingEpubBuilder(b"after-challenge")
+        self.run_enqueued(
+            self.context, resumed.id, resumed_adapter, builder=resumed_builder
+        )
+        finished = self.context.jobs.require(resumed.id)
+        self.assertEqual(finished.status, "succeeded")
+        self.assertEqual(resumed_adapter.fetched, ["1", "2", "3"])
+        rows = self.context.chapters.all_for_novel(self.novel.id)
+        self.assertEqual(
+            [(row.source_chapter_id, row.state, row.error) for row in rows],
+            [("1", "complete", None), ("2", "complete", None), ("3", "complete", None)],
+        )
+        self.assertEqual(
+            self.stored_epub_path().read_bytes(), b"after-challenge"
+        )
 
 
 if __name__ == "__main__":

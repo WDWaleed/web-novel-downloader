@@ -39,7 +39,7 @@ CHAPTER_STATES = (
     "removed",
 )
 JOB_STATUSES = ("queued", "running", "succeeded", "partial", "failed", "cancelled")
-JOB_TYPES = ("check", "download", "update", "rebuild", "metadata")
+JOB_TYPES = ("check", "download", "update", "retry", "rebuild", "metadata")
 
 
 def _dump(value: object) -> str:
@@ -800,6 +800,90 @@ class ChapterRepository:
             )
         return self.get_by_source_id(novel_id, source_chapter_id)
 
+    def record_failed_chapters(
+        self,
+        novel_id: str,
+        entries: Iterable[Mapping[str, Any]],
+        *,
+        now: str | None = None,
+    ) -> list[str]:
+        """Persist failed chapter rows from a job result or error payload.
+
+        A failed chapter may not exist in the manifest yet (it was never saved),
+        so insert an explicit ``failed`` row and keep any existing row's
+        metadata. Complete rows are never downgraded.
+        """
+        timestamp = now or utc_now()
+        recorded: list[str] = []
+        with self._write() as connection:
+            for entry in entries:
+                chapter_id = str(entry.get("chapter_id") or "").strip()
+                if not chapter_id:
+                    continue
+                raw_error = entry.get("error")
+                error_text = _chapter_error_text(raw_error)
+                details = (
+                    raw_error.get("details")
+                    if isinstance(raw_error, Mapping)
+                    else None
+                )
+                source_url = entry.get("source_url")
+                if not isinstance(source_url, str) or not source_url:
+                    source_url = (
+                        details.get("url")
+                        if isinstance(details, Mapping)
+                        else None
+                    )
+                if not isinstance(source_url, str):
+                    source_url = ""
+                ordinal = entry.get("ordinal")
+                ordinal_value = (
+                    int(ordinal)
+                    if isinstance(ordinal, (int, str))
+                    and not isinstance(ordinal, bool)
+                    and str(ordinal).lstrip("-").isdigit()
+                    else 0
+                )
+                title = entry.get("title")
+                title_value = title if isinstance(title, str) else ""
+                connection.execute(
+                    """
+                    INSERT INTO chapters(
+                        novel_id, source_chapter_id, ordinal, volume,
+                        chapter_number, title, source_url, state, error,
+                        remote_seen_at
+                    ) VALUES (?, ?, ?, 0, '', ?, ?, 'failed', ?, ?)
+                    ON CONFLICT(novel_id, source_chapter_id) DO UPDATE SET
+                        state = 'failed',
+                        error = excluded.error,
+                        ordinal = CASE
+                            WHEN excluded.ordinal > 0 THEN excluded.ordinal
+                            ELSE chapters.ordinal
+                        END,
+                        title = CASE
+                            WHEN excluded.title <> '' THEN excluded.title
+                            ELSE chapters.title
+                        END,
+                        source_url = CASE
+                            WHEN excluded.source_url <> '' THEN excluded.source_url
+                            ELSE chapters.source_url
+                        END,
+                        remote_seen_at = excluded.remote_seen_at
+                    WHERE chapters.state <> 'complete'
+                    """,
+                    (
+                        novel_id,
+                        chapter_id,
+                        ordinal_value,
+                        title_value,
+                        source_url,
+                        error_text,
+                        timestamp,
+                    ),
+                )
+                recorded.append(chapter_id)
+        return recorded
+
     def mark_removed(
         self, novel_id: str, source_chapter_id: str
     ) -> ChapterRow | None:
@@ -1040,29 +1124,77 @@ class JobRepository:
             ).fetchone()
             return JobRow.from_row(claimed) if claimed is not None else None
 
-    def recover_running(self) -> int:
+    def recover_running_jobs(
+        self, *, log_path: str | None = None
+    ) -> list[JobRow]:
+        """Mark interrupted running jobs failed and return the updated rows.
+
+        The queue never silently resumes work after a restart: a killed job is
+        terminal so the UI can offer an explicit retry/resume action. Already
+        written chapter files and the manifest stay untouched, and the caller
+        can reconcile chapter rows from that manifest before serving requests.
+        Each failed job gets the same safe diagnostics block as a live failure.
+        """
         with self._write() as connection:
-            cursor = connection.execute(
+            rows = connection.execute(
+                """
+                SELECT jobs.*, novels.source AS novel_source,
+                       novels.source_url AS novel_source_url
+                FROM jobs LEFT JOIN novels ON novels.id = jobs.novel_id
+                WHERE jobs.status = 'running'
+                ORDER BY jobs.created_at ASC
+                """
+            ).fetchall()
+            if not rows:
+                return []
+            job_ids = [str(row["id"]) for row in rows]
+            timestamp = utc_now()
+            updates: list[tuple[str, str, str]] = []
+            for row in rows:
+                diagnostics: dict[str, Any] = {
+                    "job_id": str(row["id"]),
+                    "source": str(row["novel_source"] or "unknown"),
+                    "url": row["novel_source_url"],
+                    "code": "job_interrupted",
+                }
+                if log_path:
+                    diagnostics["log_path"] = log_path
+                error_json = _dump(
+                    {
+                        "code": "job_interrupted",
+                        "message": "service restarted while the job was running",
+                        "retryable": True,
+                        "details": {
+                            "reason": "service_restart",
+                            "diagnostics": diagnostics,
+                        },
+                    }
+                )
+                updates.append((timestamp, error_json, str(row["id"])))
+            connection.executemany(
                 """
                 UPDATE jobs SET
                     status = 'failed',
                     finished_at = ?,
                     error_json = ?,
                     message = 'interrupted by service restart'
-                WHERE status = 'running'
+                WHERE id = ? AND status = 'running'
                 """,
-                (
-                    utc_now(),
-                    _dump(
-                        {
-                            "code": "internal_error",
-                            "message": "service restarted while the job was running",
-                            "retryable": True,
-                        }
-                    ),
-                ),
+                updates,
             )
-            return cursor.rowcount
+            placeholders = ",".join("?" for _ in job_ids)
+            updated = connection.execute(
+                f"""
+                SELECT * FROM jobs WHERE id IN ({placeholders})
+                ORDER BY created_at ASC
+                """,
+                job_ids,
+            ).fetchall()
+            return [JobRow.from_row(row) for row in updated]
+
+    def recover_running(self) -> int:
+        """Mark interrupted running jobs failed and return how many changed."""
+        return len(self.recover_running_jobs())
 
     def update_progress(
         self,
@@ -1310,6 +1442,19 @@ class SettingsRepository:
                     "DELETE FROM settings WHERE key = ?", (key,)
                 )
                 return bool(cursor.rowcount)
+
+
+def _chapter_error_text(value: object) -> str | None:
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, Mapping):
+        message = value.get("message")
+        if isinstance(message, str) and message:
+            return message
+        code = value.get("code")
+        if isinstance(code, str) and code:
+            return code
+    return None
 
 
 def _manifest_state(state: str) -> str:

@@ -435,22 +435,92 @@ class JobRepositoryTests(RepositoryTestBase):
         self.assertEqual(len(succeeded), 3)
 
     def test_recovery_fails_running_and_keeps_queued(self) -> None:
-        running = self.jobs.create("download")
+        novel = self.create_novel()
+        running = self.jobs.create("download", novel_id=novel.id)
         queued = self.jobs.create("check")
         claimed = self.jobs.claim_next()
         assert claimed is not None
         self.assertEqual(claimed.id, running.id)
 
-        recovered = self.jobs.recover_running()
+        interrupted = self.jobs.recover_running_jobs(
+            log_path="C:\\logs\\service.log"
+        )
 
-        self.assertEqual(recovered, 1)
+        self.assertEqual(len(interrupted), 1)
         failed = self.jobs.require(running.id)
         self.assertEqual(failed.status, "failed")
-        self.assertEqual(json.loads(failed.error_json or "{}")["retryable"], True)
+        self.assertIn("restart", failed.message or "")
+        error = json.loads(failed.error_json or "{}")
+        self.assertEqual(error["code"], "job_interrupted")
+        self.assertEqual(error["retryable"], True)
+        diagnostics = error["details"]["diagnostics"]
+        self.assertEqual(diagnostics["job_id"], running.id)
+        self.assertEqual(diagnostics["source"], "novelight")
+        self.assertEqual(diagnostics["url"], novel.source_url)
+        self.assertEqual(diagnostics["code"], "job_interrupted")
+        self.assertEqual(diagnostics["log_path"], "C:\\logs\\service.log")
         self.assertEqual(self.jobs.require(queued.id).status, "queued")
         next_job = self.jobs.claim_next()
         assert next_job is not None
         self.assertEqual(next_job.id, queued.id)
+
+    def test_failed_chapters_are_persisted_without_downgrading_complete(
+        self,
+    ) -> None:
+        novel = self.create_novel()
+        self.chapters.sync_index(novel.id, [make_ref("1", 1)])
+        completed = self.chapters.mark_downloaded(
+            novel.id,
+            "1",
+            file_path="novels/1/chapters/1.html",
+            content_hash="hash-1",
+            byte_size=10,
+        )
+        assert completed is not None
+        recorded = self.chapters.record_failed_chapters(
+            novel.id,
+            [
+                {
+                    "chapter_id": "2",
+                    "ordinal": 2,
+                    "title": "Chapter Two",
+                    "error": {
+                        "code": "source_error",
+                        "message": "chapter failed",
+                    },
+                },
+                {
+                    "chapter_id": "99",
+                    "ordinal": 99,
+                    "title": "Challenge",
+                    "error": {
+                        "code": "challenge_required",
+                        "message": "verification required",
+                    },
+                },
+                {
+                    "chapter_id": "1",
+                    "ordinal": 1,
+                    "error": {"message": "should not overwrite complete"},
+                },
+            ],
+        )
+
+        self.assertEqual(recorded, ["2", "99", "1"])
+        failed = self.chapters.get_by_source_id(novel.id, "2")
+        assert failed is not None
+        self.assertEqual(failed.state, "failed")
+        self.assertEqual(failed.error, "chapter failed")
+        self.assertEqual(failed.ordinal, 2)
+        self.assertEqual(failed.title, "Chapter Two")
+        completed = self.chapters.get_by_source_id(novel.id, "1")
+        assert completed is not None
+        self.assertEqual(completed.state, "complete")
+        self.assertIsNone(completed.error)
+        challenge = self.chapters.get_by_source_id(novel.id, "99")
+        assert challenge is not None
+        self.assertEqual(challenge.state, "failed")
+        self.assertEqual(challenge.error, "verification required")
 
     def test_cancel_queued_and_running(self) -> None:
         queued = self.jobs.create("check")
