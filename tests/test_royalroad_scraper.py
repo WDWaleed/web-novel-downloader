@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import requests
 from rich.console import Console
 
+from browser import BrowserTimeoutError
 from royalroad import config
 from royalroad.fetcher import (
     RoyalRoadChallengeError,
@@ -37,6 +38,22 @@ FIXTURE_DIR = Path(__file__).parent / "fixtures" / "royalroad"
 
 def load_fixture(name: str) -> str:
     return (FIXTURE_DIR / name).read_text(encoding="utf-8")
+
+
+class RecordingBrowserSession:
+    """Stand-in session that never launches Playwright."""
+
+    def __init__(self, *, html: str = "", error: Exception | None = None):
+        self.html = html
+        self.error = error
+        self.headless = config.BROWSER_HEADLESS
+        self.calls: list[tuple[str, dict]] = []
+
+    def fetch_html(self, url: str, **kwargs):
+        self.calls.append((url, kwargs))
+        if self.error is not None:
+            raise self.error
+        return self.html
 
 
 class TestRoyalRoadFetcherWrappers(unittest.TestCase):
@@ -340,81 +357,61 @@ class TestRoyalRoadBrowserFallback(unittest.TestCase):
         self.assertIs(raised.exception, browser_error)
 
     def test_browser_helper_returns_content_once_ready(self):
-        page = MagicMock()
-        page.content.return_value = load_fixture("fiction_argent_wings.html")
-        context = MagicMock()
-        context.new_page.return_value = page
+        session = RecordingBrowserSession(
+            html=load_fixture("fiction_argent_wings.html")
+        )
 
-        with (
-            patch(
-                "royalroad.fetcher._get_browser_context",
-                return_value=context,
-            ) as mock_context,
-            patch(
-                "royalroad.fetcher._browser_has_ready_content",
-                return_value=True,
-            ),
-        ):
-            html = _fetch_with_browser(
-                self.FICTION_URL, timeout_ms=1000, headless=True
-            )
+        html = _fetch_with_browser(
+            self.FICTION_URL,
+            timeout_ms=1000,
+            headless=True,
+            session=session,
+        )
 
         self.assertIn("Argent Wings", html)
-        mock_context.assert_called_once_with(True)
-        page.goto.assert_called_once_with(
-            self.FICTION_URL,
-            wait_until="domcontentloaded",
-            timeout=1000,
-        )
-        page.close.assert_called_once_with()
+        self.assertTrue(session.headless)
+        url, kwargs = session.calls[0]
+        self.assertEqual(url, self.FICTION_URL)
+        self.assertEqual(kwargs["timeout_ms"], 1000)
+        self.assertTrue(kwargs["raise_on_timeout"])
+        self.assertTrue(kwargs["tolerate_navigation_errors"])
 
     def test_browser_helper_raises_challenge_when_still_blocked(self):
-        page = MagicMock()
-        page.content.return_value = load_fixture("challenge_cloudflare.html")
-        context = MagicMock()
-        context.new_page.return_value = page
+        session = RecordingBrowserSession(
+            error=BrowserTimeoutError(
+                self.FICTION_URL,
+                load_fixture("challenge_cloudflare.html"),
+            )
+        )
 
-        with (
-            patch(
-                "royalroad.fetcher._get_browser_context",
-                return_value=context,
-            ),
-            patch(
-                "royalroad.fetcher._browser_has_ready_content",
-                return_value=False,
-            ),
-        ):
-            with self.assertRaises(RoyalRoadChallengeError) as raised:
-                _fetch_with_browser(
-                    self.FICTION_URL, timeout_ms=0, headless=False
-                )
+        with self.assertRaises(RoyalRoadChallengeError) as raised:
+            _fetch_with_browser(
+                self.FICTION_URL,
+                timeout_ms=0,
+                headless=False,
+                session=session,
+            )
 
         self.assertIn("challenge", str(raised.exception))
-        page.close.assert_called_once_with()
+        self.assertFalse(session.headless)
 
     def test_browser_helper_times_out_with_typed_error(self):
-        page = MagicMock()
-        page.content.return_value = load_fixture("fiction_argent_wings.html")
-        context = MagicMock()
-        context.new_page.return_value = page
+        session = RecordingBrowserSession(
+            error=BrowserTimeoutError(
+                self.FICTION_URL,
+                load_fixture("fiction_argent_wings.html"),
+            )
+        )
 
-        with (
-            patch(
-                "royalroad.fetcher._get_browser_context",
-                return_value=context,
-            ),
-            patch(
-                "royalroad.fetcher._browser_has_ready_content",
-                return_value=False,
-            ),
-        ):
-            with self.assertRaises(RoyalRoadFetchError) as raised:
-                _fetch_with_browser(
-                    self.FICTION_URL, timeout_ms=0, headless=False
-                )
+        with self.assertRaises(RoyalRoadFetchError) as raised:
+            _fetch_with_browser(
+                self.FICTION_URL,
+                timeout_ms=0,
+                headless=False,
+                session=session,
+            )
 
         self.assertIn("Timed out", str(raised.exception))
-        page.close.assert_called_once_with()
 
 
 class TestRoyalRoadPacing(unittest.TestCase):

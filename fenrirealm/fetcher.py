@@ -6,13 +6,11 @@ Uses a persistent browser profile to store verification state and cookies.
 from __future__ import annotations
 
 import logging
-import os
-import time
 from typing import Any
 
-from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
-
+from browser import PersistentBrowserSession
 from fenrirealm.config import (
+    BROWSER_TIMEOUT,
     FAST_DELAY,
     FAST_JITTER,
     HEADLESS,
@@ -24,44 +22,33 @@ from fenrirealm.config import (
 
 logger = logging.getLogger(__name__)
 
-_playwright: Playwright | None = None
-_context: BrowserContext | None = None
-_is_headless: bool = HEADLESS
+_CHALLENGE_SELECTOR = "[data-testid='unlock-visible-challenge']"
+
+_session = PersistentBrowserSession(
+    profile_dir=USER_DATA_DIR,
+    headless=HEADLESS,
+    timeout_ms=BROWSER_TIMEOUT,
+    ready_selectors=(SELECTOR_CONTENT,),
+)
 
 
-def _get_context() -> BrowserContext:
-    """Return a persistent browser context, launching one if needed."""
-    global _playwright, _context, _is_headless
-    if _context is None:
-        if _playwright is None:
-            _playwright = sync_playwright().start()
-
-        os.makedirs(USER_DATA_DIR, exist_ok=True)
-
-        launch_kwargs: dict[str, Any] = {
-            "user_data_dir": USER_DATA_DIR,
-            "headless": _is_headless,
-            "viewport": {"width": 1280, "height": 900},
-            "args": ["--disable-blink-features=AutomationControlled"],
-            "ignore_default_args": ["--enable-automation"],
-        }
-
-        # Prefer real installed Google Chrome if available, otherwise bundled Chromium
-        try:
-            _context = _playwright.chromium.launch_persistent_context(
-                channel="chrome", **launch_kwargs
-            )
-            logger.debug("Launched persistent context using Chrome channel.")
-        except Exception:
-            _context = _playwright.chromium.launch_persistent_context(**launch_kwargs)
-            logger.debug("Launched persistent context using default Chromium.")
-
-    return _context
+def _challenge_visible(page: Any) -> bool:
+    return page.locator(_CHALLENGE_SELECTOR).count() > 0
 
 
-def get_active_context() -> BrowserContext | None:
+def _prompt_for_challenge(page: Any, _html: str, prompted: bool) -> bool:
+    if prompted or not _challenge_visible(page):
+        return prompted
+    print(
+        "\n>>> [Action Required] Cloudflare Turnstile challenge displayed in browser window.\n"
+        ">>> Please click the 'Confirm you are human' checkbox in the open browser...\n"
+    )
+    return True
+
+
+def get_active_context() -> Any | None:
     """Return the persistent Fenrir Realm browser context, if one is open."""
-    return _context
+    return _session.active_context
 
 
 def resolve_pacing(
@@ -89,116 +76,71 @@ def resolve_pacing(
     return float(resolved_delay), float(resolved_jitter)
 
 
-def fetch_chapter_html(url: str, timeout: int = 60_000) -> str:
+def fetch_chapter_html(
+    url: str,
+    timeout: int = 60_000,
+    session: PersistentBrowserSession | None = None,
+) -> str:
     """
     Navigate to a Fenrir Realm chapter URL and return fully rendered HTML.
     Waits for Cloudflare Turnstile to resolve and content to appear.
     """
-    ctx = _get_context()
-    page: Page = ctx.new_page()
-    try:
-        logger.debug("Navigating to %s", url)
-        page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+    browser = session or _session
 
-        # Scroll to reader area to trigger hydration / Turnstile widget
+    def is_ready(page: Any, _html: str) -> bool:
+        if _challenge_visible(page):
+            return False
+        return (
+            page.locator(SELECTOR_CONTENT).count() > 0
+            and page.locator(f"{SELECTOR_CONTENT} p").count() > 0
+        )
+
+    def after_navigation(page: Any) -> None:
+        # Scroll to the reader area to trigger hydration / the Turnstile widget.
         page.evaluate("window.scrollTo(0, document.body.scrollHeight / 3)")
 
-        start_time = time.time()
-        timeout_sec = timeout / 1000.0
-        prompted = False
-
-        while time.time() - start_time < timeout_sec:
-            has_challenge = page.locator("[data-testid='unlock-visible-challenge']").count() > 0
-            has_content_el = page.locator(SELECTOR_CONTENT).count() > 0
-            p_count = page.locator(f"{SELECTOR_CONTENT} p").count() if has_content_el else 0
-
-            # Content is ready when reader-area has novel paragraphs and no active challenge box
-            if has_content_el and not has_challenge and p_count > 0:
-                logger.debug("Chapter unlocked with %d paragraphs.", p_count)
-                break
-
-            if has_challenge and not prompted:
-                print(
-                    "\n>>> [Action Required] Cloudflare Turnstile challenge displayed in browser window.\n"
-                    ">>> Please click the 'Confirm you are human' checkbox in the open browser...\n"
-                )
-                prompted = True
-
-            time.sleep(1)
-        else:
-            logger.warning(
-                "Timed out waiting for chapter challenge to unlock at %s. Proceeding with page content.",
-                url,
-            )
-
-        html = page.content()
-        logger.debug("Fetched %d bytes from %s", len(html), url)
-        return html
-    finally:
-        page.close()
+    html = browser.fetch_html(
+        url,
+        timeout_ms=timeout,
+        is_ready=is_ready,
+        on_wait=_prompt_for_challenge,
+        after_navigation=after_navigation,
+    )
+    logger.debug("Fetched %d bytes from %s", len(html), url)
+    return html
 
 
-def fetch_series_page_html(url: str, timeout: int = 60_000) -> str:
+def fetch_series_page_html(
+    url: str,
+    timeout: int = 60_000,
+    session: PersistentBrowserSession | None = None,
+) -> str:
     """
     Navigate to a Fenrir Realm series overview URL and return fully rendered HTML.
     Waits for the series title heading to appear (or times out gracefully).
     Used for --info lookups on series pages (e.g. https://fenrirealm.com/series/<slug>).
     """
-    ctx = _get_context()
-    page: Page = ctx.new_page()
-    try:
-        logger.debug("Navigating to series page %s", url)
-        page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+    browser = session or _session
 
-        start_time = time.time()
-        timeout_sec = timeout / 1000.0
-        prompted = False
+    def is_ready(page: Any, _html: str) -> bool:
+        if _challenge_visible(page):
+            return False
+        # The series page is ready when an h1 or series-title element exists.
+        return (
+            page.locator("h1").count() > 0
+            or page.locator(".series-title").count() > 0
+        )
 
-        while time.time() - start_time < timeout_sec:
-            has_challenge = page.locator("[data-testid='unlock-visible-challenge']").count() > 0
-            # Series page is ready when an h1 heading or series-title element is present
-            has_title = (
-                page.locator("h1").count() > 0
-                or page.locator(".series-title").count() > 0
-            )
-
-            if has_title and not has_challenge:
-                logger.debug("Series page loaded at %s.", url)
-                break
-
-            if has_challenge and not prompted:
-                print(
-                    "\n>>> [Action Required] Cloudflare Turnstile challenge displayed in browser window.\n"
-                    ">>> Please click the 'Confirm you are human' checkbox in the open browser...\n"
-                )
-                prompted = True
-
-            time.sleep(1)
-        else:
-            logger.warning(
-                "Timed out waiting for series page at %s. Proceeding with current content.",
-                url,
-            )
-
-        html = page.content()
-        logger.debug("Fetched %d bytes from series page %s", len(html), url)
-        return html
-    finally:
-        page.close()
+    html = browser.fetch_html(
+        url,
+        timeout_ms=timeout,
+        is_ready=is_ready,
+        on_wait=_prompt_for_challenge,
+    )
+    logger.debug("Fetched %d bytes from series page %s", len(html), url)
+    return html
 
 
 def close_browser() -> None:
     """Tear down the persistent Playwright context (call at program exit)."""
-    global _playwright, _context
-    if _context:
-        try:
-            _context.close()
-        except Exception:
-            pass
-        _context = None
-    if _playwright:
-        try:
-            _playwright.stop()
-        except Exception:
-            pass
-        _playwright = None
+    _session.close()

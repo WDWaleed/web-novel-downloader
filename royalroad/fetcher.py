@@ -11,12 +11,11 @@ from __future__ import annotations
 
 import atexit
 import logging
-import os
-import time
 from typing import Any
 
 import requests
 
+from browser import BrowserTimeoutError, PersistentBrowserSession
 from fetcher import fetch_page, get_default_session, sleep_with_jitter
 from royalroad.config import (
     BROWSER_CHALLENGE_POLL_SECONDS,
@@ -42,9 +41,13 @@ _CHALLENGE_SIGNATURES = tuple(
     signature.casefold() for signature in CHALLENGE_HTML_SIGNATURES
 )
 
-_playwright: Any = None
-_browser_context: Any = None
-_browser_is_headless: bool | None = None
+_session = PersistentBrowserSession(
+    profile_dir=BROWSER_PROFILE_DIR,
+    headless=BROWSER_HEADLESS,
+    timeout_ms=BROWSER_TIMEOUT_MS,
+    ready_selectors=BROWSER_READY_SELECTORS,
+    poll_seconds=BROWSER_CHALLENGE_POLL_SECONDS,
+)
 
 
 class RoyalRoadFetchError(RuntimeError):
@@ -74,76 +77,14 @@ def is_royalroad_challenge_page(html: str) -> bool:
     )
 
 
-def _get_browser_context(headless: bool) -> Any:
-    """Return a persistent Royal Road browser context, launching it lazily."""
-    global _playwright, _browser_context, _browser_is_headless
-
-    if _browser_context is not None and _browser_is_headless == headless:
-        return _browser_context
-
-    if _browser_context is not None:
-        close_royalroad_browser()
-
-    try:
-        from playwright.sync_api import sync_playwright
-    except Exception as exc:
-        raise RoyalRoadFetchError(
-            "Playwright is required for the Royal Road challenge fallback "
-            "but is not available."
-        ) from exc
-
-    if _playwright is None:
-        _playwright = sync_playwright().start()
-
-    os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
-    launch_kwargs = {
-        "user_data_dir": BROWSER_PROFILE_DIR,
-        "headless": headless,
-        "viewport": {"width": 1280, "height": 900},
-        "args": ["--disable-blink-features=AutomationControlled"],
-        "ignore_default_args": ["--enable-automation"],
-    }
-
-    # Prefer the installed Chrome channel, then fall back to bundled Chromium.
-    try:
-        _browser_context = _playwright.chromium.launch_persistent_context(
-            channel="chrome", **launch_kwargs
-        )
-        logger.debug("Launched Royal Road browser using Chrome channel.")
-    except Exception:
-        _browser_context = _playwright.chromium.launch_persistent_context(
-            **launch_kwargs
-        )
-        logger.debug("Launched Royal Road browser using default Chromium.")
-
-    _browser_is_headless = headless
-    return _browser_context
-
-
-def get_active_browser_context() -> Any:
+def get_active_browser_context() -> Any | None:
     """Return the persistent Royal Road browser context, if one is open."""
-    return _browser_context
+    return _session.active_context
 
 
 def close_royalroad_browser() -> None:
     """Tear down the persistent Royal Road browser context, if any."""
-    global _playwright, _browser_context, _browser_is_headless
-
-    if _browser_context is not None:
-        try:
-            _browser_context.close()
-        except Exception:
-            pass
-        _browser_context = None
-
-    if _playwright is not None:
-        try:
-            _playwright.stop()
-        except Exception:
-            pass
-        _playwright = None
-
-    _browser_is_headless = None
+    _session.close()
 
 
 def _browser_has_ready_content(page: Any) -> bool:
@@ -157,11 +98,26 @@ def _browser_has_ready_content(page: Any) -> bool:
     return False
 
 
+def _prompt_for_browser_challenge(
+    _page: Any, html: str, prompted: bool
+) -> bool:
+    if prompted or not is_royalroad_challenge_page(html):
+        return prompted
+    print(
+        "\n>>> [Action Required] Royal Road is showing a "
+        "Cloudflare challenge in the browser window.\n"
+        ">>> Please complete it once; the session is reused for "
+        "later chapters.\n"
+    )
+    return True
+
+
 def _fetch_with_browser(
     url: str,
     *,
     timeout_ms: int = BROWSER_TIMEOUT_MS,
     headless: bool = BROWSER_HEADLESS,
+    session: PersistentBrowserSession | None = None,
 ) -> str:
     """Fetch a Royal Road page through Playwright and return rendered HTML.
 
@@ -169,78 +125,53 @@ def _fetch_with_browser(
     across chapter requests. Raises the same typed errors as the requests path
     when the browser cannot produce a non-challenge page.
     """
-    page = None
-    prompted = False
+    browser = session or _session
+    browser.headless = headless
+
+    def is_ready(page: Any, html: str) -> bool:
+        return not is_royalroad_challenge_page(html) and _browser_has_ready_content(page)
 
     try:
-        context = _get_browser_context(headless)
-        page = context.new_page()
-
-        try:
-            page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-        except Exception as exc:
-            # A challenge can keep the page from reaching a load event; keep
-            # polling for content before treating navigation as fatal.
-            logger.debug(
-                "Royal Road browser navigation did not settle for %s: %s",
-                url,
-                exc,
-            )
-
-        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
-        html = ""
-        ready = False
-
-        while True:
-            html = page.content()
-            challenge = is_royalroad_challenge_page(html)
-            if not challenge and _browser_has_ready_content(page):
-                ready = True
-                break
-
-            if challenge and not prompted:
-                print(
-                    "\n>>> [Action Required] Royal Road is showing a "
-                    "Cloudflare challenge in the browser window.\n"
-                    ">>> Please complete it once; the session is reused for "
-                    "later chapters.\n"
-                )
-                prompted = True
-
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(BROWSER_CHALLENGE_POLL_SECONDS)
-
-        if is_royalroad_challenge_page(html):
+        html = browser.fetch_html(
+            url,
+            timeout_ms=timeout_ms,
+            is_ready=is_ready,
+            on_wait=_prompt_for_browser_challenge,
+            raise_on_timeout=True,
+            # A challenge can keep the page from reaching a load event; poll
+            # for content before treating navigation as fatal.
+            tolerate_navigation_errors=True,
+        )
+    except BrowserTimeoutError as exc:
+        if is_royalroad_challenge_page(exc.html):
             raise RoyalRoadChallengeError(
                 f"Royal Road still returned a challenge/interstitial page "
                 f"in the browser for {url}",
                 url=url,
-            )
-
-        if not ready:
-            raise RoyalRoadFetchError(
-                f"Timed out waiting for Royal Road content in the browser "
-                f"for {url}",
-                url=url,
-            )
-
-        logger.debug(
-            "Royal Road browser fetched %d bytes from %s", len(html), url
-        )
-        return html
+            ) from exc
+        raise RoyalRoadFetchError(
+            f"Timed out waiting for Royal Road content in the browser "
+            f"for {url}",
+            url=url,
+        ) from exc
     except (RoyalRoadFetchError, RoyalRoadChallengeError):
         raise
     except Exception as exc:
         raise RoyalRoadFetchError(
             f"Playwright fallback failed for {url}: {exc}", url=url
         ) from exc
-    finally:
-        if page is not None:
-            try:
-                page.close()
-            except Exception:
-                pass
+
+    if is_royalroad_challenge_page(html):
+        raise RoyalRoadChallengeError(
+            f"Royal Road returned a challenge/interstitial page "
+            f"in the browser for {url}",
+            url=url,
+        )
+
+    logger.debug(
+        "Royal Road browser fetched %d bytes from %s", len(html), url
+    )
+    return html
 
 
 def _http_error_body(exc: requests.exceptions.HTTPError) -> str:
