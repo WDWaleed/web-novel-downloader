@@ -397,3 +397,21 @@
 - `requirements.txt` and `requirements-dev.txt` were removed. Install with `pip install -e ".[dev]"` or, with uv, `uv sync --extra dev`.
 - The project version is `1.2.0`. `scripts/release_check.py` validates the `pyproject.toml` version, `uv.lock` version, and tag alignment; README documents the maintainer release checklist.
 - Exact test counts were removed from current-state documentation. Historical `CHANGELOG.md` entries keep their recorded counts.
+
+### M2 close-out and v1.2.0 release
+
+| Improvement | Delivery | Evidence |
+| --- | --- | --- |
+| IMP-01 | M2.4 `ceace72` | `workflow.resolve_run_context()`, `resolve_cover()`, and `finalize_epub()`; every adapter calls the shared finalizer; `tests/test_source_config.py` metadata/cover/EPUB matrices. |
+| IMP-02 | M2.3 `23a78bb` | `browser.PersistentBrowserSession`; profile isolation, channel fallback, timeout, and idempotent close in `tests/test_browser.py`. |
+| IMP-03 | M2.2 `93f9ca9` | `results.DownloadStatus`/`ChapterResult`/`RunReport`; plain status serialization and unchanged summary columns in `tests/test_results.py`. |
+| IMP-04 | M2.5 `968851b` | `cli.py`, `ui.py`, and `novelight/`; 66-line `scraper.py` compatibility entry point; `tests/test_cli_split.py`. |
+| IMP-05 | M1.5 `f9cdc10` | `tests/test_adapter_contracts.py` cross-adapter offline matrix. |
+| IMP-06 | M2.1 `7fe2b7f` | ruff/mypy configuration, `.github/workflows/quality.yml`, and `scripts/quality_gate.py`. |
+| IMP-07 | M2.6 `88c7bd7` | `pyproject.toml` runtime/dev dependencies, regenerated `uv.lock`, unused `playwright-stealth` removed, and `scripts/release_check.py`. |
+| IMP-08 | M2.4 `ceace72` | `source_config.SourceConfig`/`SourceCapabilities`/`SOURCE_CONFIGS` and `resolve_pacing()`; registry and pacing parity in `tests/test_source_config.py`. |
+| IMP-09 | M2.6 `88c7bd7` | Version `1.2.0`; README release checklist; stale current-state test counts removed while historical CHANGELOG counts remain. |
+
+- ISS disposition: ISS-01 through ISS-13 are fixed and retain the offline regression coverage recorded in the 2027-01-20 table. ISS-01 and ISS-02 were the only High-severity findings; both have direct M1.1/M1.2 regression tests. No open high-severity audit issue remains. ISS-13 ships in `v1.2.0` because `v1.1.2` was not tagged.
+- Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (337 tests, 2 skipped). The skips are the opt-in live Novelight watermark audit and the live browser smoke. `scripts/release_check.py --tag v1.2.0 --require-at-head` passes after tagging, and the working tree is clean.
+- Deviations: `requirements.txt` and `requirements-dev.txt` were removed rather than kept as generated constraints files; README documents the editable-install and `uv sync` paths. `scalene` moved from the runtime list to the `dev` extra, `scraper.py` was kept as a compatibility shim rather than deleted, and M2.2-M2.6 made no user-facing CLI flag or source behavior changes. The release date uses the planned 2027-01-21 commit date.

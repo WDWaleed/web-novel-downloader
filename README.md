@@ -42,7 +42,7 @@
   - Automatic retries on rate limits (`429`) and server errors (`5xx`) with exponential backoff.
   - Rate limiting with randomized jitter (`--delay`, `--jitter`, or high-throughput `--fast`).
   - Royal Road challenge handling: typed detection, optional Playwright fallback (`--rr-fallback`), and a persistent browser profile for later chapters.
-  - Automatic caching and resume: skips already-downloaded chapters on disk.
+  - Automatic caching and resume: a saved chapter is skipped only when its source identity, complete state, byte size, and SHA-256 match `manifest.json`; truncated, stale, or reordered files are re-downloaded.
   - Graceful exit: `Ctrl+C` safely halts downloads and compiles whatever chapters have been downloaded so far.
 
 - **Rich Terminal UI & Series Inspection (`--info`)**:
@@ -54,8 +54,7 @@
 
 ## Project phases
 
-- **CLI (current):** Novelight, Fenrir Realm, and Royal Road downloads, resume, cleaning, and Pandoc EPUB output. The CLI remains the reference implementation and compatibility entry point; its contract is documented in the Usage section below.
-- **v1.2.0:** Resolve the audit issues and improvements while keeping the CLI contract stable.
+- **CLI v1.2.0 (current):** Novelight, Fenrir Realm, and Royal Road downloads with manifest-validated resume, workflow enforcement, source-local pacing, shared browser/workflow layers, and Pandoc EPUB output. The CLI remains the reference implementation and compatibility entry point; `scraper.py` and the flags documented below are the stable contract.
 - **v1.3.0:** Add reports, update checks, and profile commands (FF-01, FF-02, FF-05).
 - **v2.0.0:** Ship the local-first Tauri 2 desktop app, FastAPI service, and SQLite library with auto-update.
 - The detailed desktop plan and audit findings are local-only planning documents (`docs/tauri_implementation.md`, `docs/findings/`) and are not published with the repository.
@@ -218,6 +217,8 @@ Fenrir Realm and Royal Road resolve their own pacing defaults: `1.5s` delay / `0
 
 Unsupported combinations fail before any network or browser work. `--build-only` performs no metadata, cover, or chapter fetches: it reads `manifest.json` or requires explicit `--title`/`--author` (and `--cover`, if the EPUB should embed one). Normal runs compile only the chapters selected by that run; pass `--epub-scope library` to compile every saved chapter. Background updates use `library`.
 
+v1.2.0 also validates resume through `manifest.json`: filter changes, TOC reorders, partial writes, and stale files cannot silently produce a wrong EPUB. `scraper.py` remains the compatibility entry point; `cli.py` is the canonical implementation and `ui.py` owns terminal presentation.
+
 ---
 
 ### Examples
@@ -305,13 +306,21 @@ WNDownloader/
 ├── uv.lock                   # Reproducible dependency lock file
 ├── config.py                 # Default settings, timeouts, and fallback configurations
 ├── utils.py                  # Shared helpers: source detection, slug extraction, output dir resolution
+├── manifest.py               # Versioned chapter manifest, atomic writes, and cache validation
+├── source_config.py          # Typed per-source identity, pacing, profile, and capability registry
+├── results.py                # Typed chapter/run results and status rendering
 ├── fetcher.py                # HTTP requests, session management, retry logic, cover downloader
 ├── parser.py                 # Novelight HTML/JSON parser, metadata dataclasses, watermark removal
 ├── epub_builder.py           # Pandoc EPUB3 compiler, defaults generator, adaptive volume handler
+├── workflow.py               # Workflow validation plus shared run/cover/EPUB helpers
+├── browser.py                # Shared persistent Playwright session
 ├── cli.py                    # Argument parsing, source dispatch, and exit codes
 ├── ui.py                     # Rich progress, tables, info panels, and logging
 ├── scraper.py                # Thin compatibility CLI entry point
 ├── styles.css                # Clean e-reader CSS typography and volume divider styling
+├── scripts/                  # Quality gate, release validation, and maintenance tools
+│   ├── quality_gate.py       # compileall + ruff + mypy + unittest
+│   └── release_check.py      # Version/tag alignment check
 ├── novelight/                # Novelight scraping package
 │   ├── __init__.py
 │   ├── fetcher.py            # Book/index fetchers and URL normalization
@@ -319,7 +328,7 @@ WNDownloader/
 │   └── scraper.py            # Novelight download/EPUB orchestrator
 ├── fenrirealm/               # Fenrir Realm scraping package
 │   ├── __init__.py
-│   ├── fetcher.py            # Playwright headless browser automation & anti-bot bypass
+│   ├── fetcher.py            # Playwright browser session & challenge handling
 │   ├── parser.py             # Series overview info parser & chapter content extractor
 │   └── scraper.py            # Fenrir Realm download orchestrator & sequential crawler
 ├── royalroad/                # Royal Road scraping package
@@ -329,15 +338,24 @@ WNDownloader/
 │   ├── parser.py             # Fiction metadata, TOC, chapter, navigation parsers
 │   └── scraper.py            # Royal Road download/EPUB orchestrator, info, list-only
 ├── tests/                    # Comprehensive automated unit test suite
-│   ├── test_scraper.py
-│   ├── test_fetcher.py
+│   ├── test_adapter_contracts.py
+│   ├── test_browser.py
+│   ├── test_chapter_identity.py
+│   ├── test_cli_split.py
 │   ├── test_epub_builder.py
+│   ├── test_fenrirealm_parser.py
+│   ├── test_fenrirealm_scraper.py
+│   ├── test_fetcher.py
+│   ├── test_manifest.py
 │   ├── test_novel_info.py
 │   ├── test_parser.py
-│   ├── test_fenrirealm_parser.py
+│   ├── test_results.py
 │   ├── test_royalroad_parser.py
 │   ├── test_royalroad_scraper.py
-│   └── test_watermark_batch.py
+│   ├── test_scraper.py
+│   ├── test_source_config.py
+│   ├── test_watermark_batch.py
+│   └── test_workflow.py
 └── output/                   # Default storage root (per-novel isolated subdirectories)
     └── <novel-slug>/
         ├── chapters/         # Saved chapter HTML files (vol_XX/ or flat chapter_XXXX.html)
