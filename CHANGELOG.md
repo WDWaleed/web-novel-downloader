@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **M0 — Baseline and decisions (`0df6124`, `7f48d0f`, `114fd97`):** Recorded the pre-desktop baseline: 228 tests (1 live audit skipped), Python 3.13.7, Node 24.11.1, Rust/Cargo 1.99.1, Pandoc 3.8.3, WebView2 158.0.4370.45, and Windows 11 Pro 10.0.26200 x64. Confirmed A0-A9: Windows 10 22H2/11 x64; bundled Pandoc with installed Chrome/Edge for Playwright; `%LOCALAPPDATA%\WNDownloader` library with `WNDOWNLOADER_DATA_DIR`; GitHub Releases at `WDWaleed/web-novel-downloader` with an owner-held updater key; publisher `WNDownloader` and `v2.0.0`; user-run manual acceptance; visible-browser/manual challenge; in-app-only daily checks; and the `v1.2.0` -> `v1.3.0` -> `v2.0.0` train with FF-03/04/06/07 and relocation/import/tray/backup deferred to `v2.1+`. No `v1.1.2` tag.
+
 ### Changed
 
 - **Project renamed to WNDownloader:** The project is now **WNDownloader** (distribution/package slug `wndownloader`) instead of being named after its first supported source. Updated the README, CLI banner/description, logger name, package metadata, and desktop plan identifiers. **Novelight remains the name of the supported source site**: URLs, parsers, `--source novelight`, the `novelight` source adapter, and source-specific behavior are unchanged.

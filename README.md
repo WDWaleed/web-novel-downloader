@@ -52,6 +52,16 @@
 
 ---
 
+## Project phases
+
+- **CLI (current):** Novelight, Fenrir Realm, and Royal Road downloads, resume, cleaning, and Pandoc EPUB output. The CLI remains the reference implementation and compatibility entry point; its contract is documented in the Usage section below.
+- **v1.2.0:** Resolve the audit issues and improvements while keeping the CLI contract stable.
+- **v1.3.0:** Add reports, update checks, and profile commands (FF-01, FF-02, FF-05).
+- **v2.0.0:** Ship the local-first Tauri 2 desktop app, FastAPI service, and SQLite library with auto-update.
+- The detailed desktop plan and audit findings are local-only planning documents (`docs/tauri_implementation.md`, `docs/findings/`) and are not published with the repository.
+
+---
+
 ## 🚀 Requirements & Installation
 
 ### 1. System Dependency: Pandoc

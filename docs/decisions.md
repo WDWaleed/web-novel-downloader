@@ -294,3 +294,18 @@
 ### Challenge boundary
 
 - The app never solves CAPTCHAs. It opens a visible browser when a challenge appears, waits for the human to finish, and reuses the browser profile for later requests.
+
+## 2026-12-11 - M0.2 close-out
+
+### Toolchain correction
+
+- M0.1 recorded `gh` as not installed. `gh` 2.106.1 is installed at `C:\Program Files\GitHub CLI\gh.exe`, but that directory is not on `PATH`. Use the full path or add it to `PATH`; it remains optional until M10.4.
+
+### Release train re-confirmed
+
+- `v1.2.0`: ISS-01 through ISS-13 plus IMP-01 through IMP-09.
+- `v1.3.0`: FF-01 reports, FF-02 update checks, FF-05 profiles.
+- `v2.0.0-alpha.1` -> `v2.0.0`: desktop service foundation through feature-complete release with auto-update.
+- FF-03, FF-04, FF-06, FF-07, runtime library relocation, legacy `output/` import, tray/notifications, and backup/restore remain deferred to v2.1+.
+- `v1.1.2` is not tagged; the ISS-13 fix rides in `v1.2.0`.
+- No plan deviations beyond the `gh` path correction were found at M0 close-out.
