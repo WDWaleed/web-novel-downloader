@@ -596,6 +596,46 @@ export interface paths {
         patch: operations["patch_settings_api_settings_patch"];
         trace?: never;
     };
+    "/api/system/browsers/chromium/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Chromium
+         * @description Start the pinned Playwright Chromium install and verify its revision.
+         */
+        post: operations["install_chromium_api_system_browsers_chromium_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Diagnostics
+         * @description Report Pandoc and browser availability for runtime settings.
+         */
+        get: operations["read_diagnostics_api_system_diagnostics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system/paths": {
         parameters: {
             query?: never;
@@ -665,6 +705,27 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** BrowserChannelOut */
+        BrowserChannelOut: {
+            /** Available */
+            available: boolean;
+            /** Path */
+            path?: string | null;
+        };
+        /** BrowserDiagnosticsOut */
+        BrowserDiagnosticsOut: {
+            /** Channels */
+            channels: string[];
+            chrome: components["schemas"]["BrowserChannelOut"];
+            chromium: components["schemas"]["ChromiumDiagnosticsOut"];
+            edge: components["schemas"]["BrowserChannelOut"];
+            /** Needs Chromium */
+            needs_chromium: boolean;
+            /** Ready */
+            ready: boolean;
+            /** Selected Channel */
+            selected_channel?: string | null;
+        };
         /** CapabilitiesOut */
         CapabilitiesOut: {
             /** Has Index */
@@ -728,6 +789,42 @@ export interface components {
             /** Volume */
             volume: number;
         };
+        /** ChromiumDiagnosticsOut */
+        ChromiumDiagnosticsOut: {
+            /** Browsers Dir */
+            browsers_dir?: string | null;
+            /** Expected Revision */
+            expected_revision?: string | null;
+            install: components["schemas"]["ChromiumInstallOut"];
+            /** Installed */
+            installed: boolean;
+            /** Installed Revision */
+            installed_revision?: string | null;
+            /**
+             * Mismatch
+             * @default false
+             */
+            mismatch: boolean;
+            /** Path */
+            path?: string | null;
+        };
+        /** ChromiumInstallOut */
+        ChromiumInstallOut: {
+            /** Error */
+            error?: string | null;
+            /** Expected Revision */
+            expected_revision?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Installed Revision */
+            installed_revision?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state: string;
+        };
         /** CssOverrideIn */
         CssOverrideIn: {
             /** Content */
@@ -741,6 +838,13 @@ export interface components {
             files_deleted: boolean;
             /** Novel Id */
             novel_id: string;
+        };
+        /** DiagnosticsOut */
+        DiagnosticsOut: {
+            browser: components["schemas"]["BrowserDiagnosticsOut"];
+            /** Epub Available */
+            epub_available: boolean;
+            pandoc: components["schemas"]["PandocDiagnosticsOut"];
         };
         /** DownloadRequest */
         DownloadRequest: {
@@ -1064,6 +1168,23 @@ export interface components {
             source_url: string;
             /** Title */
             title: string;
+        };
+        /** PandocDiagnosticsOut */
+        PandocDiagnosticsOut: {
+            /** Available */
+            available: boolean;
+            /** Bundled Version */
+            bundled_version?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Expected Major */
+            expected_major: number;
+            /** Path */
+            path?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Version */
+            version?: string | null;
         };
         /** PathsOut */
         PathsOut: {
@@ -2295,6 +2416,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_chromium_api_system_browsers_chromium_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChromiumInstallOut"];
+                };
+            };
+        };
+    };
+    read_diagnostics_api_system_diagnostics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticsOut"];
                 };
             };
         };

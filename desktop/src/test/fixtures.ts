@@ -1,6 +1,7 @@
 import type {
   Chapter,
   ChapterPage,
+  Diagnostics,
   Job,
   JobDetail,
   JobEvent,
@@ -363,5 +364,75 @@ export function makeProfiles(): ProfileList {
         path: "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\profiles\\royalroad",
       }),
     ],
+  };
+}
+
+export interface DiagnosticsOverrides {
+  pandoc?: Partial<Diagnostics["pandoc"]>;
+  browser?: Partial<Omit<Diagnostics["browser"], "chromium">> & {
+    chromium?: Partial<Diagnostics["browser"]["chromium"]>;
+  };
+  epub_available?: boolean;
+}
+
+/** Build a healthy runtime diagnostics payload for settings and prompt tests. */
+export function makeDiagnostics(
+  overrides: DiagnosticsOverrides = {},
+): Diagnostics {
+  const base: Diagnostics = {
+    pandoc: {
+      available: true,
+      version: "3.8.3",
+      path: "C:\\Program Files\\WNDownloader\\resources\\pandoc\\pandoc.exe",
+      source: "bundled",
+      expected_major: 3,
+      bundled_version: "3.8.3",
+      error: null,
+    },
+    browser: {
+      chrome: {
+        available: true,
+        path: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      },
+      edge: {
+        available: true,
+        path: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      },
+      channels: ["chrome", "msedge"],
+      selected_channel: "chrome",
+      chromium: {
+        installed: true,
+        expected_revision: "1248",
+        installed_revision: "1248",
+        path: "C:\\Users\\Test\\AppData\\Local\\ms-playwright\\chromium-1248",
+        mismatch: false,
+        browsers_dir: "C:\\Users\\Test\\AppData\\Local\\ms-playwright",
+        install: {
+          state: "idle",
+          message: null,
+          started_at: null,
+          finished_at: null,
+          expected_revision: "1248",
+          installed_revision: null,
+          error: null,
+        },
+      },
+      ready: true,
+      needs_chromium: false,
+    },
+    epub_available: true,
+  };
+  return {
+    ...base,
+    ...overrides,
+    pandoc: { ...base.pandoc, ...overrides.pandoc },
+    browser: {
+      ...base.browser,
+      ...overrides.browser,
+      chromium: {
+        ...base.browser.chromium,
+        ...overrides.browser?.chromium,
+      },
+    },
   };
 }

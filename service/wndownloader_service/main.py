@@ -28,6 +28,7 @@ from service.wndownloader_service.presentation import (
     backfill_source_covers,
     fetch_remote_cover,
 )
+from service.wndownloader_service.provisioning import RuntimeProvisioner
 from service.wndownloader_service.scheduler import JobScheduler
 from service.wndownloader_service.sources import create_adapter
 from service.wndownloader_service.worker import JobWorker, ServiceJobExecutor
@@ -37,6 +38,34 @@ CORS_HEADERS = ["Authorization", "Content-Type", "X-Request-ID", "Range"]
 CORS_EXPOSE = ["X-Request-ID", "Content-Range", "Accept-Ranges"]
 
 logger = logging.getLogger(__name__)
+
+
+def log_runtime_diagnostics(provisioner: RuntimeProvisioner) -> None:
+    """Log Pandoc, browser, and Chromium versions once at service startup."""
+    diagnostics = provisioner.diagnostics()
+    pandoc = diagnostics["pandoc"]
+    browser = diagnostics["browser"]
+    chromium = browser["chromium"]
+    logger.info(
+        "Runtime: pandoc=%s (%s), browsers=%s, chromium=%s installed=%s, epub=%s",
+        pandoc.get("version") or "unavailable",
+        pandoc.get("source") or "none",
+        ",".join(browser.get("channels") or []) or "none",
+        chromium.get("expected_revision") or "unknown",
+        chromium.get("installed"),
+        "available" if diagnostics["epub_available"] else "unavailable",
+    )
+    if not diagnostics["epub_available"]:
+        logger.warning(
+            "EPUB generation is unavailable: %s",
+            pandoc.get("error") or "Pandoc 3.x was not found.",
+        )
+    if browser.get("needs_chromium"):
+        logger.info(
+            "No Chrome or Edge installation was detected; the app can install "
+            "the pinned Playwright Chromium revision %s.",
+            chromium.get("expected_revision") or "unknown",
+        )
 
 
 def create_app(
@@ -49,6 +78,7 @@ def create_app(
     cover_fetcher: CoverFetcher = fetch_remote_cover,
     previews: PreviewStore | None = None,
     profile_manager: BrowserProfileManager | None = None,
+    provisioner: RuntimeProvisioner | None = None,
 ) -> FastAPI:
     """Create the app without downloading, opening a browser, or blocking."""
     settings = config or ServiceConfig.from_env()
@@ -57,6 +87,7 @@ def create_app(
     browser_profiles = (
         profile_manager if profile_manager is not None else BrowserProfileManager()
     )
+    runtime = provisioner if provisioner is not None else RuntimeProvisioner()
     executor = ServiceJobExecutor(
         context,
         adapter_factory=adapter_factory,
@@ -80,6 +111,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         context.initialize()
+        log_runtime_diagnostics(runtime)
         backfill = threading.Thread(
             target=backfill_covers,
             name="wndownloader-cover-backfill",
@@ -124,6 +156,7 @@ def create_app(
     app.state.worker = worker
     app.state.scheduler = scheduler
     app.state.profile_manager = browser_profiles
+    app.state.provisioner = runtime
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(

@@ -15,6 +15,8 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from browser_runtime import detect_browser_channels
+
 logger = logging.getLogger(__name__)
 
 _SESSIONS: list[PersistentBrowserSession] = []
@@ -80,7 +82,13 @@ class PersistentBrowserSession:
         }
 
         last_error: Exception | None = None
-        for channel in ("chrome", "msedge", None):
+        # Installed Chrome first, Edge when Chrome is absent, then the managed
+        # Playwright Chromium when neither system browser is available.
+        launch_channels: tuple[str | None, ...] = (
+            *detect_browser_channels(),
+            None,
+        )
+        for channel in launch_channels:
             kwargs = dict(launch_kwargs)
             if channel is not None:
                 kwargs["channel"] = channel

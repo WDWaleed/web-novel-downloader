@@ -27,6 +27,7 @@ STATUS_BY_CODE = {
     "job_cancelled": 409,
     "job_interrupted": 500,
     "browser_error": 503,
+    "epub_unavailable": 503,
     "internal_error": 500,
 }
 

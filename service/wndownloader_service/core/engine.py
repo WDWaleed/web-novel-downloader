@@ -34,12 +34,14 @@ from typing import Any, Literal
 
 from epub_builder import build_epub, get_chapter_write_path, save_chapter_file
 from manifest import STATE_COMPLETE, ChapterLocation, ManifestStore
+from pandoc_runtime import PandocUnavailableError
 from parser import Chapter, ChapterMeta
 from service.wndownloader_service.config import resolve_style_path
 from service.wndownloader_service.core.errors import (
     ChallengeRequired,
     ConflictError,
     EndOfSeries,
+    EpubUnavailable,
     FilesystemError,
     InternalError,
     ParseError,
@@ -1120,6 +1122,11 @@ class Engine:
             )
         except ServiceError:
             raise
+        except PandocUnavailableError as exc:
+            raise EpubUnavailable(
+                f"EPUB generation is unavailable: {exc}",
+                details={"slug": metadata.slug, "engine": "pandoc"},
+            ) from exc
         except Exception as exc:
             raise FilesystemError(
                 f"EPUB build failed: {exc}",

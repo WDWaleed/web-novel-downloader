@@ -2,6 +2,7 @@ import * as Tooltip from "@radix-ui/react-tooltip";
 import { useRef, useState } from "react";
 import { Outlet } from "react-router";
 
+import { BrowserProvisioningPrompt } from "../components/BrowserProvisioningPrompt";
 import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import { Sidebar } from "../components/Sidebar";
 import { TopBar } from "../components/TopBar";
@@ -42,6 +43,7 @@ export function AppShell() {
             ) : null}
             <ServiceGate>
               <Outlet />
+              <BrowserProvisioningPrompt />
             </ServiceGate>
           </main>
         </div>

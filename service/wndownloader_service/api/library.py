@@ -16,6 +16,7 @@ from service.wndownloader_service.api.deps import (
     ContextDep,
     CoverFetcherDep,
     PreviewsDep,
+    ProvisionerDep,
 )
 from service.wndownloader_service.api.previews import PreviewEntry
 from service.wndownloader_service.api.schemas import (
@@ -42,6 +43,7 @@ from service.wndownloader_service.checks import next_check_time
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.core.errors import (
     ConflictError,
+    EpubUnavailable,
     FilesystemError,
     NotFoundError,
     SourceError,
@@ -368,9 +370,17 @@ def enqueue_retry(
 def enqueue_rebuild(
     novel_id: str,
     context: ContextDep,
+    provisioner: ProvisionerDep,
     payload: Annotated[RebuildRequest | None, Body()] = None,
 ) -> JobOut:
     """Enqueue an EPUB rebuild for one novel."""
+    pandoc = provisioner.pandoc()
+    if not pandoc.get("available"):
+        raise EpubUnavailable(
+            "EPUB generation is unavailable: "
+            f"{pandoc.get('error') or 'Pandoc 3.x was not found.'}",
+            details={"engine": "pandoc"},
+        )
     options = payload or RebuildRequest()
     return _enqueue(
         context,

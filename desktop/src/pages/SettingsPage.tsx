@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useServiceStatusContext } from "../app/service-context";
 import { BrowserProfilesPanel } from "../components/BrowserProfilesPanel";
 import { DiagnosticsActions } from "../components/DiagnosticsActions";
+import { RuntimeDiagnosticsPanel } from "../components/RuntimeDiagnosticsPanel";
 import { restartService } from "../lib/service";
 import { useTheme } from "../lib/theme";
 
@@ -120,6 +121,8 @@ export function SettingsPage() {
             <DiagnosticsActions logPath={status.logPath} />
           ) : null}
         </section>
+
+        <RuntimeDiagnosticsPanel />
 
         <BrowserProfilesPanel />
       </div>

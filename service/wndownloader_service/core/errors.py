@@ -21,6 +21,7 @@ ErrorCode = Literal[
     "job_cancelled",
     "job_interrupted",
     "browser_error",
+    "epub_unavailable",
     "internal_error",
 ]
 
@@ -99,6 +100,12 @@ class BrowserError(ServiceError):
 
     code = "browser_error"
     retryable = True
+
+
+class EpubUnavailable(ServiceError):
+    """Pandoc is missing or not a supported 3.x build, so EPUBs cannot be built."""
+
+    code = "epub_unavailable"
 
 
 class InternalError(ServiceError):

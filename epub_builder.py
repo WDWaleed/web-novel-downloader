@@ -6,13 +6,11 @@ Compiles cleaned HTML chapters into a polished EPUB3 document with volume-aware 
 import logging
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from collections.abc import Sequence
 from html import escape, unescape
 
-import pypandoc
 from bs4 import BeautifulSoup
 
 from config import (
@@ -23,6 +21,7 @@ from config import (
     EPUB_FILENAME,
 )
 from manifest import ManifestStore, atomic_write_text
+from pandoc_runtime import PandocUnavailableError, resolve_pandoc_executable
 from parser import (
     Chapter,
     ChapterMeta,
@@ -527,13 +526,13 @@ def build_epub(
     )
     logger.info("Generated Pandoc defaults configuration: %s", defaults_path)
 
-    # 5. Resolve Pandoc executable
-    pandoc_bin = shutil.which("pandoc")
-    if not pandoc_bin:
-        try:
-            pandoc_bin = pypandoc.get_pandoc_path()
-        except Exception:
-            pandoc_bin = "pandoc"
+    # 5. Resolve Pandoc executable (explicit override, bundled copy, then PATH)
+    resolution = resolve_pandoc_executable()
+    if resolution.path is None:
+        raise PandocUnavailableError(
+            resolution.error or "Pandoc 3.x was not found."
+        )
+    pandoc_bin = resolution.path
 
     logger.info(
         "Compiling %d file(s) into EPUB via Pandoc defaults (%s)...",

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import fenrirealm.fetcher as fenrir_fetcher
 from browser import BrowserTimeoutError, PersistentBrowserSession
@@ -149,7 +150,10 @@ class TestLaunchAndFallback(BrowserSessionTestCase):
         )
         session = self.make_session(playwright=playwright)
 
-        self.assertIs(session.get_context(), context)
+        with patch(
+            "browser.detect_browser_channels", return_value=["chrome", "msedge"]
+        ):
+            self.assertIs(session.get_context(), context)
         self.assertEqual(
             [call.get("channel") for call in playwright.chromium.calls],
             ["chrome", "msedge", None],

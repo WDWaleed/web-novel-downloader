@@ -567,6 +567,57 @@ class ProfileTestOut(ApiModel):
     checked_at: str
 
 
+class PandocDiagnosticsOut(ApiModel):
+    available: bool
+    version: str | None = None
+    path: str | None = None
+    source: str | None = None
+    expected_major: int
+    bundled_version: str | None = None
+    error: str | None = None
+
+
+class BrowserChannelOut(ApiModel):
+    available: bool
+    path: str | None = None
+
+
+class ChromiumInstallOut(ApiModel):
+    state: str
+    message: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    expected_revision: str | None = None
+    installed_revision: str | None = None
+    error: str | None = None
+
+
+class ChromiumDiagnosticsOut(ApiModel):
+    installed: bool
+    expected_revision: str | None = None
+    installed_revision: str | None = None
+    path: str | None = None
+    mismatch: bool = False
+    browsers_dir: str | None = None
+    install: ChromiumInstallOut
+
+
+class BrowserDiagnosticsOut(ApiModel):
+    chrome: BrowserChannelOut
+    edge: BrowserChannelOut
+    channels: list[str]
+    selected_channel: str | None = None
+    chromium: ChromiumDiagnosticsOut
+    ready: bool
+    needs_chromium: bool
+
+
+class DiagnosticsOut(ApiModel):
+    pandoc: PandocDiagnosticsOut
+    browser: BrowserDiagnosticsOut
+    epub_available: bool
+
+
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED_WINDOWS_NAMES = {
     *(f"COM{index}" for index in range(1, 10)),

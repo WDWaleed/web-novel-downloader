@@ -3533,3 +3533,20 @@ kbd {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* Runtime provisioning --------------------------------------------------- */
+
+.runtime-install {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.runtime-prompt-dialog .panel-copy {
+  margin: 0.75rem 0 0;
+}
+
+.runtime-prompt-dialog .dialog-actions {
+  margin-top: 1rem;
+}

@@ -29,3 +29,5 @@ export type Profile = Schemas["ProfileOut"];
 export type ProfileList = Schemas["ProfilesOut"];
 export type ProfileResetResult = Schemas["ProfileResetOut"];
 export type ProfileTestResult = Schemas["ProfileTestOut"];
+export type Diagnostics = Schemas["DiagnosticsOut"];
+export type ChromiumInstall = Schemas["ChromiumInstallOut"];

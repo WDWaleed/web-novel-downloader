@@ -36,11 +36,13 @@ ENTRY_SCRIPT = os.path.join(ROOT, "service", "wndownloader_service", "__main__.p
 # that is only reached through a lazy import.
 ROOT_MODULES = [
     "browser",
+    "browser_runtime",
     "cli",
     "config",
     "epub_builder",
     "fetcher",
     "manifest",
+    "pandoc_runtime",
     "parser",
     "profiles",
     "report",

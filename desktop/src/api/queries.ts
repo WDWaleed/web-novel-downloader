@@ -5,7 +5,9 @@ import type {
   AddNovelRequest,
   Chapter,
   ChapterPage,
+  ChromiumInstall,
   DeleteNovelResult,
+  Diagnostics,
   DownloadOptions,
   EventPage,
   Health,
@@ -92,6 +94,7 @@ export const queryKeys = {
   paths: [...ROOT, "paths"] as const,
   health: [...ROOT, "health"] as const,
   profiles: [...ROOT, "profiles"] as const,
+  diagnostics: [...ROOT, "diagnostics"] as const,
 };
 
 type QueryValue =
@@ -574,6 +577,29 @@ export function useProfilesQuery() {
     refetchInterval: (query) =>
       query.state.data?.profiles.some((profile) => profile.browser_open)
         ? 2000
+        : false,
+  });
+}
+
+export function getDiagnostics(signal?: AbortSignal): Promise<Diagnostics> {
+  return apiFetch<Diagnostics>("/api/system/diagnostics", { signal });
+}
+
+export function startChromiumInstall(): Promise<ChromiumInstall> {
+  return apiFetch<ChromiumInstall>("/api/system/browsers/chromium/install", {
+    method: "POST",
+  });
+}
+
+export function useDiagnosticsQuery() {
+  return useQuery({
+    queryKey: queryKeys.diagnostics,
+    queryFn: ({ signal }) => getDiagnostics(signal),
+    // Poll while the pinned Chromium download runs so progress and the
+    // revision verification appear without a manual refresh.
+    refetchInterval: (query) =>
+      query.state.data?.browser.chromium.install.state === "installing"
+        ? 1000
         : false,
   });
 }

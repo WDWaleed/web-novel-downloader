@@ -44,6 +44,7 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   document.documentElement.dataset.theme = "dark";
 });
 

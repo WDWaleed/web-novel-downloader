@@ -6,8 +6,12 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body
 
-from service.wndownloader_service.api.deps import ContextDep
-from service.wndownloader_service.api.schemas import PathsOut
+from service.wndownloader_service.api.deps import ContextDep, ProvisionerDep
+from service.wndownloader_service.api.schemas import (
+    ChromiumInstallOut,
+    DiagnosticsOut,
+    PathsOut,
+)
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -41,3 +45,19 @@ def read_paths(context: ContextDep) -> PathsOut:
         resources_dir=str(config.resources_dir),
         novels_root=str(context.files.novels_root),
     )
+
+
+@router.get("/system/diagnostics", response_model=DiagnosticsOut)
+def read_diagnostics(provisioner: ProvisionerDep) -> DiagnosticsOut:
+    """Report Pandoc and browser availability for runtime settings."""
+    return DiagnosticsOut(**provisioner.diagnostics())
+
+
+@router.post(
+    "/system/browsers/chromium/install",
+    response_model=ChromiumInstallOut,
+    status_code=202,
+)
+def install_chromium(provisioner: ProvisionerDep) -> ChromiumInstallOut:
+    """Start the pinned Playwright Chromium install and verify its revision."""
+    return ChromiumInstallOut(**provisioner.start_chromium_install())

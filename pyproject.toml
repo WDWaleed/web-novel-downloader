@@ -33,11 +33,13 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 py-modules = [
     "browser",
+    "browser_runtime",
     "cli",
     "config",
     "epub_builder",
     "fetcher",
     "manifest",
+    "pandoc_runtime",
     "parser",
     "results",
     "scraper",
