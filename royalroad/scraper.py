@@ -290,10 +290,15 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
     values. Existing non-empty chapter files are skipped unless ``--force``.
     """
     lang = getattr(args, "lang", "en")
+    run_report = getattr(args, "run_report", None)
+    if run_report is None:
+        run_report = RunReport(source="royalroad")
+        args.run_report = run_report
 
     if getattr(args, "build_only", False):
         prepare_library(args, source="royalroad", default_slug="royalroad")
         chapters_dir = os.path.join(args.output_dir, "chapters")
+        args.report_url = getattr(args, "url", None) or ""
         logger.info("Build-only mode active. Skipping network fetches.")
         console.print()
         console.print(
@@ -336,6 +341,7 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
             url, fallback=fallback, headless=headless
         )
 
+    args.report_url = info.url
     context = resolve_run_context(
         args,
         source="royalroad",
@@ -426,7 +432,7 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         total=len(target_chapters),
     )
 
-    report = RunReport(source="royalroad")
+    report = run_report
     selected_files: list[str] = []
     interrupted = False
     challenge_detected = False

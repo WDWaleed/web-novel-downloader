@@ -120,6 +120,10 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
     atexit.register(close_browser)
 
     lang: str = getattr(args, "lang", "en")
+    run_report = getattr(args, "run_report", None)
+    if run_report is None:
+        run_report = RunReport(source="fenrirealm")
+        args.run_report = run_report
 
     if getattr(args, "build_only", False):
         default_series = (
@@ -134,6 +138,7 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
             default_author=SERIES_AUTHOR if default_series else "",
         )
         chapters_dir = os.path.join(args.output_dir, "chapters")
+        args.report_url = getattr(args, "url", None) or f"{BASE_URL}/series/{SERIES_SLUG}"
         logger.info("Build-only mode active. Skipping network fetches.")
         console.print()
         console.print(
@@ -170,6 +175,7 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
     )
     chapters_dir = context.chapters_dir
     os.makedirs(chapters_dir, exist_ok=True)
+    args.report_url = getattr(args, "url", None) or f"{BASE_URL}/series/{SERIES_SLUG}"
 
     manifest = ManifestStore(
         args.output_dir,
@@ -232,7 +238,7 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
     chapter_number = start_ch
     fetched = 0
     consecutive_misses = 0
-    report = RunReport(source="fenrirealm")
+    report = run_report
     selected_files: list[str] = []
     interrupted = False
 

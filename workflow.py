@@ -397,6 +397,7 @@ def finalize_epub(
     Adapters pass their module-level ``build_epub`` and console so existing
     patch points in tests remain effective.
     """
+    args.epub_path = None
     if getattr(args, "no_epub", False):
         logger.info("Skipping EPUB creation (--no-epub specified).")
         return None
@@ -464,6 +465,7 @@ def finalize_epub(
             )
         )
         output.print()
+        args.epub_path = epub_path
         return epub_path
     except Exception as exc:
         logger.error("Failed to build EPUB: %s", exc)

@@ -92,6 +92,11 @@ def is_chapter_downloaded(
 
 def scrape_novelight(args: argparse.Namespace) -> None:
     """Execute the Novelight scraping workflow with the provided arguments."""
+    run_report = getattr(args, "run_report", None)
+    if run_report is None:
+        run_report = RunReport(source="novelight")
+        args.run_report = run_report
+
     selected_files: list[str] = []
     novel_description: str | None = None
     cover_image_path: str | None = getattr(args, "cover", None)
@@ -114,6 +119,7 @@ def scrape_novelight(args: argparse.Namespace) -> None:
         chapters_dir = os.path.join(args.output_dir, "chapters")
         saved_for_check = get_saved_chapter_files(chapters_dir)
         cover_image_path = getattr(args, "cover", None)
+        args.report_url = getattr(args, "url", None) or ""
 
         has_volumes = any(
             re.search(r"vol_\d+", path, re.IGNORECASE)
@@ -149,6 +155,7 @@ def scrape_novelight(args: argparse.Namespace) -> None:
                 if info.cover_url:
                     novel_cover_url = info.cover_url
 
+        args.report_url = novel_url
         context = resolve_run_context(
             args,
             source="novelight",
@@ -284,7 +291,7 @@ def scrape_novelight(args: argparse.Namespace) -> None:
             total=total_selected,
         )
 
-        report = RunReport(source="novelight")
+        report = run_report
         interrupted = False
 
         with progress:

@@ -24,6 +24,9 @@ if sys.platform == "win32":
         pass
 
 import config
+from manifest import utc_now
+from report import write_from_args
+from results import RunReport
 from ui import display_novel_info_flow, setup_logging
 from utils import detect_source
 from workflow import (
@@ -167,6 +170,16 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Output EPUB filename",
     )
+    parser.add_argument(
+        "--report",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Write a versioned, atomic JSON run report to PATH; interrupted "
+            "and failed runs still record completed chapters"
+        ),
+    )
 
     # Metadata & Styling
     parser.add_argument(
@@ -295,11 +308,11 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def scrape_novel(args: argparse.Namespace) -> None:
-    """Dispatch a parsed namespace to the selected source adapter."""
+    """Dispatch a parsed namespace and write the optional JSON report."""
     # Resolve source platform if still auto
     if getattr(args, "source", "auto") == "auto":
         target_url = getattr(args, "url", None) or (
-            args.fetch_info
+            getattr(args, "fetch_info", None)
             if isinstance(getattr(args, "fetch_info", None), str)
             else None
         )
@@ -307,6 +320,27 @@ def scrape_novel(args: argparse.Namespace) -> None:
 
     validate_workflow(args)
 
+    started_at = utc_now()
+    args.run_report = getattr(args, "run_report", None) or RunReport(
+        source=args.source
+    )
+    if not getattr(args, "report_url", None):
+        args.report_url = getattr(args, "url", None) or ""
+    args.epub_path = None
+
+    error: BaseException | None = None
+    try:
+        _dispatch(args)
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        if getattr(args, "report", None):
+            write_from_args(args, started_at=started_at, error=error)
+
+
+def _dispatch(args: argparse.Namespace) -> None:
+    """Route a validated namespace to the info flow or a source adapter."""
     # Phase 0: Novel Info fetch mode
     if getattr(args, "fetch_info", False):
         source = getattr(args, "source", None)
@@ -363,6 +397,9 @@ def main() -> None:
     except ValueError as exc:
         logger.error("%s", exc)
         raise SystemExit(2) from exc
+    except KeyboardInterrupt:
+        logger.warning("Interrupted by user.")
+        raise SystemExit(130) from None
 
 
 if __name__ == "__main__":
