@@ -469,3 +469,37 @@
 - Version `2.0.0-alpha.1` in `pyproject.toml`, with the tag `v2.0.0-alpha.1`. `importlib.metadata` and `uv.lock` normalize the version to PEP 440 form `2.0.0a1`; `scripts/release_check.py` normalizes `-(alpha|beta|rc).N` spellings before comparing the lock and accepts prerelease tags.
 - Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (**441 tests, 2 skipped, OK**). The skips are the opt-in live Novelight watermark audit and the live browser smoke; the default suite makes no live site or browser requests. `scripts/release_check.py --tag v2.0.0-alpha.1 --require-at-head` passes after tagging, and the working tree is clean.
 - Deviations: the service has no console entry point yet and is run through the FastAPI factory; `docs/tauri_support.md` is created as a local-only handshake document and will be force-added when the service becomes user-facing; the engine's cancelled-download policy skips the partial EPUB build instead of compiling on interrupt. The release date uses the planned 2027-01-22 commit date.
+
+## 2027-01-23 - M5 close-out and v2.0.0-alpha.2 prerelease
+
+### Library and schema decisions
+
+- The SQLite database is `<data_dir>/library.db`; novel files live under `<data_dir>/novels/<novel-id>/`. Connection scope is one short-lived connection per repository operation, with WAL, `foreign_keys=ON`, a 5000 ms `busy_timeout`, `row_factory=sqlite3.Row`, and explicit `BEGIN IMMEDIATE` for writes. This keeps UI reads from blocking behind a long download transaction.
+- `001_init.sql` follows section 7.4's field lists and indexes, with tighter `CHECK` constraints for source, job type/status, chapter state, and boolean fields. `002_service_events.sql` adds the bounded `service_events` stream used by the UI. The resulting schema version is 2; each migration applies once, and the service refuses a non-contiguous or newer schema.
+- Novel and job IDs are UUID strings. Chapters keep integer row IDs plus a unique `(novel_id, source_chapter_id)` identity. Database `file_path`, `cover_path`, and `epub_path` values are library-root-relative; manifest paths stay novel-dir-relative, matching the CLI.
+- `ChapterRepository.sync_index` reconciles by stable source ID before ordinal rewrites and reports added/removed/reordered/reactivated/unchanged. Removed rows are retained with state `removed` so a later rebuild can still include local files; a returning ID is reactivated rather than treated as new. `sync_from_manifest` imports completed local chapters.
+- `FileStore` resolves every path against the canonical library root and rejects absolute paths, `..`, and escapes. Chapter, EPUB, and cover names are sanitized; writes go through a temporary sibling and `os.replace`.
+
+### API and authentication decisions
+
+- The per-launch bearer token comes from `WNDOWNLOADER_API_TOKEN`. `/api/health` is the only unauthenticated route. If no token is configured, every other route returns 401 instead of silently becoming open; comparison uses `hmac.compare_digest`, and request logs never include the token.
+- The CORS allowlist is `tauri://localhost` and `http://tauri.localhost`; `http://localhost:1420` is added only when `WNDOWNLOADER_DEV=true`. Request IDs are echoed from `X-Request-ID` or generated, and every response carries the ID.
+- The service binds loopback only and prefers an ephemeral port. `run_service` binds the socket before starting uvicorn so the single stdout handshake line can report the real port; logs go to stderr.
+- Preview tokens are process-local, single-use, valid for 10 minutes, capped at 100 outstanding values, and consumed only after a successful insert. Add requests accept exactly one of `preview_token` or `url` plus `auto_update`, `auto_apply_updates`, and `check_interval_minutes`.
+- Job-enqueue routes return 202. `JobRepository.enqueue` checks for an existing queued/running job for the same novel and inserts in one immediate transaction, so the scheduler and an API request cannot both queue work for one novel. Deleting a novel cascades chapters, detaches jobs, and removes the novel directory after containment checks.
+- `GET /api/events` is SSE with `after_id` resume and a 1,000-event retention window; `poll=true` returns one JSON batch with `last_id`, and `once=true` makes one SSE pass for tests. Per-job detail remains in `GET /api/jobs/{id}`.
+
+### Jobs, checks, and scheduler decisions
+
+- One serialized worker drains the durable queue. Claiming is a single `UPDATE ... WHERE status='queued'`, so two workers cannot run the same row. Queued jobs survive restart; `running` jobs at startup are marked `failed` with a retryable "interrupted by service restart" error.
+- Cancelling a queued job finishes it immediately as `cancelled`. Cancelling a running job sets `cancel_requested`; the engine observes it at chapter boundaries and the worker records the terminal cancellation.
+- Scheduled and manual check jobs bypass `Engine.check_updates` and use `checks.py`. The engine's check reads the file manifest, but the service's source of truth is the database; bypassing the manifest means a missing or corrupt `manifest.json` cannot fail a check. Both paths still fetch metadata and the remote index only and never fetch a chapter page.
+- Checks write `up_to_date` or `updates_available` plus the full diff JSON to the novel row and schedule `next_check_at` at `check_interval_minutes` ±60 minutes of jitter. Failed checks record `check_failed` with the error envelope and schedule the same jittered retry. `auto_apply_updates` enqueues an update only when new stable IDs exist.
+- The scheduler ticks every 60 seconds and only enqueues `auto_update` novels that are due and have no active job. It pushes `next_check_at` forward in the same tick. Sources without diff support (Fenrir Realm) are skipped and advanced rather than enqueued; a manual check returns `unsupported_capability`.
+- `FeatureFlags.scheduler` now defaults to true, matching D8's daily-check cadence. `WNDOWNLOADER_FEATURE_SCHEDULER=false` disables the tick without disabling manual checks.
+
+### Version and release evidence
+
+- Version `2.0.0-alpha.2` in `pyproject.toml` and `uv.lock` (PEP 440 form `2.0.0a2`); tag message "SQLite library and local API".
+- Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (**527 tests, 3 skipped, OK**). The skips are the opt-in live Novelight watermark audit, the live browser smoke, and the symlink-permission test; the default suite makes no live site or browser requests. `scripts/release_check.py --tag v2.0.0-alpha.2 --require-at-head` passes after tagging, and the working tree is clean.
+- Deviations: `002_service_events.sql` extends the v1 schema with the bounded UI stream; the polling fallback is a query flag on `/api/events` rather than a separate route; scheduled checks use `checks.py` instead of the engine's manifest-based check; Fenrir Realm is skipped by the scheduler because it has no remote index. The legacy `output/` importer (M5.7) remains deferred to `v2.1+` per Appendix E. The release date uses the planned 2027-01-23 commit date.
