@@ -17,7 +17,6 @@ from service.wndownloader_service.core.errors import (
     ChapterGap,
     ConflictError,
     EndOfSeries,
-    NotFoundError,
     SourceError,
     UnsupportedCapability,
 )
@@ -750,6 +749,24 @@ class UpdateTests(EngineTestBase):
         self.assertEqual(result.status, "partial")
         self.assertIsNone(result.retained_epub)
 
+    def test_update_new_rebuilds_when_only_removed_chapters_change(self) -> None:
+        _, builder = self.seed(3)
+        adapter = FakeAdapter(refs=[make_ref(1), make_ref(3)])
+
+        result = self.engine(adapter, builder).update_new(NOVEL_URL)
+
+        self.assertEqual(adapter.fetched, [])
+        self.assertEqual(result.status, "complete")
+        self.assertEqual(len(builder.calls), 2)
+        self.assertEqual(
+            [Path(path).name for path in builder.calls[-1]["chapter_files"]],
+            [
+                "chapter_0001.html",
+                "chapter_0002.html",
+                "chapter_0003.html",
+            ],
+        )
+
 
 class RebuildTests(EngineTestBase):
     def test_rebuild_compiles_local_files_without_a_source(self) -> None:
@@ -813,15 +830,46 @@ class RebuildTests(EngineTestBase):
         self.assertEqual(call["css_file"], css_file)
         self.assertTrue(str(result.epub_path).endswith("Custom Book.epub"))
 
-    def test_rebuild_without_saved_chapters_raises_not_found(self) -> None:
+    def test_rebuild_without_saved_chapters_returns_no_chapters(self) -> None:
         events: list[JobEvent] = []
-        engine = self.engine(FakeAdapter(1), progress=events.append)
+        builder = FakeEpubBuilder()
+        engine = self.engine(
+            FakeAdapter(1), builder, progress=events.append
+        )
 
-        with self.assertRaises(NotFoundError):
-            engine.rebuild(fake_metadata())
+        result = engine.rebuild(fake_metadata())
 
-        self.assertEqual(events[-1].event, "job_failed")
-        self.assertEqual(events[-1].data["error"]["code"], "not_found")
+        self.assertEqual(result.status, "no_chapters")
+        self.assertEqual(result.reason, "no_chapters")
+        self.assertIsNone(result.epub_path)
+        self.assertEqual(builder.calls, [])
+        self.assertEqual(events[-1].event, "job_completed")
+        self.assertEqual(events[-1].data["status"], "no_chapters")
+
+    def test_rebuild_uses_injected_file_provider_in_returned_order(self) -> None:
+        first, builder = self.seed(3)
+        chosen = [
+            str(self.chapters_dir / "chapter_0003.html"),
+            str(self.chapters_dir / "chapter_0001.html"),
+        ]
+        engine = Engine(
+            library_root=self.library,
+            job_id="job-provider",
+            adapter_factory=lambda source: FakeAdapter(3),
+            epub_builder=builder,
+            css_file="",
+            delay=0,
+            sleep=lambda seconds: None,
+            rebuild_files=lambda: chosen,
+        )
+
+        result = engine.rebuild(first.metadata)
+
+        self.assertEqual(result.status, "complete")
+        self.assertEqual(
+            [Path(path).name for path in builder.calls[-1]["chapter_files"]],
+            ["chapter_0003.html", "chapter_0001.html"],
+        )
 
 
 class ConcurrencyTests(EngineTestBase):

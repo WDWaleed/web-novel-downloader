@@ -21,6 +21,13 @@ export interface ReorderedChapterEntry {
   newOrdinal: number | null;
 }
 
+export interface FailedChapterEntry {
+  chapterId: string;
+  ordinal: number | null;
+  title: string;
+  errorMessage: string | null;
+}
+
 export interface UpdateCheckError {
   code: string | null;
   message: string;
@@ -306,6 +313,29 @@ function chapterReference(
     parts.push(`#${ordinal}`);
   }
   return parts.join(" ");
+}
+
+/** Parse per-chapter failures recorded in a partial update job result. */
+export function parseFailedChapters(value: unknown): FailedChapterEntry[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const entries: FailedChapterEntry[] = [];
+  value.forEach((item, index) => {
+    if (!isRecord(item)) {
+      return;
+    }
+    const error = isRecord(item.error) ? item.error : null;
+    entries.push({
+      chapterId: stringValue(item.chapter_id) ?? `failed-${index}`,
+      ordinal: numberValue(item.ordinal),
+      title: stringValue(item.title) ?? "Untitled chapter",
+      errorMessage: error
+        ? stringValue(error.message)
+        : stringValue(item.error),
+    });
+  });
+  return entries;
 }
 
 export function newChapterReference(entry: NewChapterEntry): string {

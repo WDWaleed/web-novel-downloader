@@ -388,6 +388,27 @@ class ChapterRepository:
             ).fetchall()
         return [ChapterRow.from_row(row) for row in rows]
 
+    def rebuild_rows(self, novel_id: str) -> list[ChapterRow]:
+        """Return complete and retained removed rows that have a chapter file.
+
+        This is the update/rebuild rule from Appendix A.2: both ``complete``
+        and ``removed`` rows stay in the rebuild input, ordered by ordinal, so
+        retained removed chapters are compiled unless the user explicitly
+        chooses a current-remote-only rebuild.
+        """
+        with self._read() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM chapters
+                WHERE novel_id = ?
+                  AND state IN ('complete', 'removed')
+                  AND file_path IS NOT NULL
+                ORDER BY ordinal ASC, id ASC
+                """,
+                (novel_id,),
+            ).fetchall()
+        return [ChapterRow.from_row(row) for row in rows]
+
     def list_chapters(
         self,
         novel_id: str,

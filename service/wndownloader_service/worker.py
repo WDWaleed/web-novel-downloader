@@ -17,7 +17,12 @@ from service.wndownloader_service.checks import (
     run_update_check,
 )
 from service.wndownloader_service.context import AppContext
-from service.wndownloader_service.core.engine import Engine, JobResult
+from service.wndownloader_service.core.engine import (
+    Engine,
+    EpubBuilder,
+    JobResult,
+    failed_chapter_details,
+)
 from service.wndownloader_service.core.errors import (
     JobCancelled,
     ServiceError,
@@ -250,10 +255,12 @@ class ServiceJobExecutor:
         *,
         adapter_factory: AdapterFactory = create_adapter,
         cover_fetcher: CoverFetcher = fetch_remote_cover,
+        epub_builder: EpubBuilder | None = None,
     ) -> None:
         self.context = context
         self.adapter_factory = adapter_factory
         self.cover_fetcher = cover_fetcher
+        self.epub_builder = epub_builder
 
     def run(
         self,
@@ -280,17 +287,21 @@ class ServiceJobExecutor:
 
         novel_dir = self.context.files.ensure_novel_dir(novel.id)
         metadata = _metadata(novel)
-        engine = Engine(
-            library_root=self.context.files.library_root,
-            novel_dir=novel_dir,
-            job_id=job.id,
-            progress=sink,
-            cancel=cancel,
-            adapter_factory=self.adapter_factory,
-            cover_path=_absolute_cover(self.context, novel),
-            css_file=_absolute_css(self.context, novel),
-            epub_filename=novel.epub_filename,
-        )
+        engine_options: dict[str, Any] = {
+            "library_root": self.context.files.library_root,
+            "novel_dir": novel_dir,
+            "job_id": job.id,
+            "progress": sink,
+            "cancel": cancel,
+            "adapter_factory": self.adapter_factory,
+            "cover_path": _absolute_cover(self.context, novel),
+            "css_file": _absolute_css(self.context, novel),
+            "epub_filename": novel.epub_filename,
+            "rebuild_files": lambda: self._resolve_rebuild_files(novel),
+        }
+        if self.epub_builder is not None:
+            engine_options["epub_builder"] = self.epub_builder
+        engine = Engine(**engine_options)
         if job.type == "download":
             result = engine.download_selection(
                 novel.source_url,
@@ -510,6 +521,31 @@ class ServiceJobExecutor:
         for chapter_id in removed_ids:
             self.context.chapters.mark_removed(novel.id, chapter_id)
 
+    def _resolve_rebuild_files(self, novel: NovelRow) -> list[str]:
+        """Return the Appendix A.2 rebuild input from the chapter table.
+
+        Sync the manifest first so newly downloaded chapters are reflected as
+        complete rows, then read complete and retained removed rows with
+        files in ordinal order. The manifest is never globbed directly.
+        """
+        self._sync_chapters(novel)
+        files: list[str] = []
+        for row in self.context.chapters.rebuild_rows(novel.id):
+            if not row.file_path:
+                continue
+            try:
+                path = self.context.files.resolve(row.file_path)
+            except ServiceError:
+                logger.warning(
+                    "Skipping chapter %s with an invalid file path: %s",
+                    row.source_chapter_id,
+                    row.file_path,
+                )
+                continue
+            if path.is_file():
+                files.append(str(path))
+        return files
+
     def _store_epub(self, novel: NovelRow, result: JobResult) -> None:
         if not result.epub_path:
             return
@@ -530,6 +566,7 @@ def _execution(result: JobResult) -> JobExecution:
         "partial": "partial",
         "cancelled": "cancelled",
         "up_to_date": "succeeded",
+        "no_chapters": "succeeded",
     }.get(result.status, "succeeded")
     payload: dict[str, Any] = {
         "mode": result.mode,
@@ -543,6 +580,9 @@ def _execution(result: JobResult) -> JobExecution:
     }
     if result.diff is not None:
         payload["diff"] = result.diff.to_dict()
+    failed_chapters = failed_chapter_details(result)
+    if failed_chapters:
+        payload["failed_chapters"] = failed_chapters
     return JobExecution(status=status, result=payload, message=result.reason)
 
 

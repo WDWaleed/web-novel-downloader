@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from html import escape, unescape
 
@@ -492,16 +493,28 @@ def build_epub(
         toc_depth = 1
         split_level = 1
 
-    # 3. Create destination directory and output path
+    # 3. Create destination directory and output path. Pandoc writes to a
+    # sibling temporary file; the known-good EPUB is only replaced after a
+    # successful compilation.
     os.makedirs(output_dir, exist_ok=True)
     output_path = os.path.join(output_dir, epub_filename)
     abs_output_path = os.path.abspath(output_path)
+    descriptor, temp_output_path = tempfile.mkstemp(
+        prefix=f".{os.path.basename(abs_output_path)}.",
+        suffix=".tmp.epub",
+        dir=output_dir,
+    )
+    os.close(descriptor)
+    try:
+        os.unlink(temp_output_path)
+    except OSError:
+        pass
 
     # 4. Generate pandoc_defaults.yaml to avoid Windows command line character limit
     defaults_path = os.path.join(output_dir, "pandoc_defaults.yaml")
     write_pandoc_defaults(
         filepath=defaults_path,
-        output_file=abs_output_path,
+        output_file=temp_output_path,
         input_files=final_file_list,
         toc_depth=toc_depth,
         split_level=split_level,
@@ -529,19 +542,33 @@ def build_epub(
     )
 
     cmd = [pandoc_bin, "-d", os.path.abspath(defaults_path)]
-    result = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-
-    if result.returncode != 0:
-        logger.error("Pandoc execution failed: %s", result.stderr)
-        raise RuntimeError(
-            f"Pandoc compilation failed (exit code {result.returncode}): {result.stderr}"
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
+
+        if result.returncode != 0:
+            logger.error("Pandoc execution failed: %s", result.stderr)
+            raise RuntimeError(
+                f"Pandoc compilation failed (exit code {result.returncode}): {result.stderr}"
+            )
+        if not os.path.isfile(temp_output_path):
+            raise RuntimeError(
+                "Pandoc reported success but did not create the EPUB output."
+            )
+
+        os.replace(temp_output_path, abs_output_path)
+    except BaseException:
+        try:
+            if os.path.exists(temp_output_path):
+                os.unlink(temp_output_path)
+        except OSError:
+            pass
+        raise
 
     logger.info("EPUB successfully generated at: %s", abs_output_path)
     return abs_output_path

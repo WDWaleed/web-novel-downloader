@@ -39,7 +39,6 @@ from service.wndownloader_service.core.errors import (
     EndOfSeries,
     FilesystemError,
     InternalError,
-    NotFoundError,
     ParseError,
     ServiceError,
     UnsupportedCapability,
@@ -70,11 +69,14 @@ DEFAULT_MAX_GAP = 3
 _SOURCE_JOB_LOCK = threading.Lock()
 
 JobMode = Literal["download_selection", "check_updates", "update_new", "rebuild"]
-JobStatus = Literal["complete", "partial", "up_to_date", "cancelled"]
+JobStatus = Literal[
+    "complete", "partial", "up_to_date", "cancelled", "no_chapters"
+]
 ChapterOutcomeStatus = Literal["saved", "cached", "failed"]
 
 EpubBuilder = Callable[..., str]
 AdapterFactory = Callable[[str], SourceAdapter]
+RebuildFiles = Callable[[], list[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +157,7 @@ class Engine:
         max_gap: int = DEFAULT_MAX_GAP,
         sleep: Callable[[float], None] = time.sleep,
         novel_dir: str | Path | None = None,
+        rebuild_files: RebuildFiles | None = None,
     ) -> None:
         if max_gap < 1:
             raise ValueError("max_gap must be at least 1")
@@ -162,6 +165,7 @@ class Engine:
         self._novel_dir_override = (
             Path(novel_dir).resolve() if novel_dir is not None else None
         )
+        self._rebuild_files_provider = rebuild_files
         self.job_id = job_id
         self._progress = progress
         self._cancel = cancel
@@ -358,8 +362,8 @@ class Engine:
             retained: str | None = None
             if state.cancelled or state.failed:
                 retained = self._existing_epub(metadata)
-            elif build and targets:
-                files = self._complete_files(manifest)
+            elif build:
+                files = self._rebuild_files(manifest)
                 if files:
                     epub_path = self._build_epub(
                         metadata,
@@ -396,12 +400,17 @@ class Engine:
         """Recompile the EPUB from complete local chapters without the network."""
         with self._exclusive_job("rebuild", metadata):
             manifest = self._manifest(metadata)
-            files = self._complete_files(manifest)
+            files = self._rebuild_files(manifest)
             if not files:
-                raise NotFoundError(
-                    "no complete chapters are available to rebuild.",
-                    details={"slug": metadata.slug},
+                result = JobResult(
+                    mode="rebuild",
+                    job_id=self.job_id,
+                    metadata=metadata,
+                    status="no_chapters",
+                    reason="no_chapters",
                 )
+                self._finish(result)
+                return result
 
             use_volumes = self._use_volumes_from_manifest(manifest)
             epub_path = (
@@ -822,6 +831,15 @@ class Engine:
         path = self._novel_dir(metadata) / self._epub_filename(metadata)
         return str(path) if path.is_file() else None
 
+    def _rebuild_files(self, manifest: ManifestStore) -> list[str]:
+        if self._rebuild_files_provider is not None:
+            return [
+                os.path.abspath(path)
+                for path in self._rebuild_files_provider()
+                if path
+            ]
+        return self._complete_files(manifest)
+
     def _complete_files(self, manifest: ManifestStore) -> list[str]:
         records = sorted(
             manifest.manifest.chapters.values(),
@@ -911,6 +929,9 @@ class Engine:
         }
         if result.diff is not None:
             data["diff"] = result.diff.to_dict()
+        failed_chapters = failed_chapter_details(result)
+        if failed_chapters:
+            data["failed_chapters"] = failed_chapters
         if result.status == "cancelled":
             self._emit("job_cancelled", data)
         else:
@@ -938,3 +959,17 @@ class Engine:
 
     def _source_name(self) -> str:
         return self._active_source
+
+
+def failed_chapter_details(result: JobResult) -> list[dict[str, Any]]:
+    """Return serializable details for chapters that failed in this job."""
+    return [
+        {
+            "chapter_id": row.chapter_id,
+            "ordinal": row.ordinal,
+            "title": row.title,
+            "error": row.error,
+        }
+        for row in result.outcomes
+        if row.status == "failed"
+    ]

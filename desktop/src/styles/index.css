@@ -2979,8 +2979,70 @@ kbd {
   color: var(--muted);
 }
 
-.cancel-dialog .add-error {
+.cancel-dialog .add-error,
+.update-dialog .add-error {
   margin-top: 0.85rem;
+}
+
+.update-summary {
+  display: grid;
+  gap: 0.55rem;
+  margin: 1rem 0 0;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--surface-raised);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.update-summary > div {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0.65rem;
+  align-items: baseline;
+}
+
+.update-summary dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.update-summary dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.update-summary strong {
+  color: var(--text);
+}
+
+.update-failed-list {
+  display: grid;
+  gap: 0.35rem;
+  max-height: 9rem;
+  overflow: auto;
+  margin: 0.9rem 0 0;
+  padding: 0.65rem 1.4rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border));
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface-raised));
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.update-failed-list li {
+  padding-left: 0.15rem;
+}
+
+.update-failed-list span {
+  display: block;
+  color: var(--text);
+}
+
+.update-failed-list small {
+  display: block;
+  color: var(--muted);
 }
 
 /* Motion ----------------------------------------------------------------- */

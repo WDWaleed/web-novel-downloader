@@ -10,6 +10,7 @@ import {
   makeChapter,
   makeChapterPage,
   makeJob,
+  makeJobDetail,
   makeNovel,
   makeUpdateResult,
 } from "./fixtures";
@@ -773,6 +774,324 @@ describe("novel detail", () => {
     expect(within(alert).getByText("source_error")).toBeInTheDocument();
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(screen.queryByText("2 new")).not.toBeInTheDocument();
+  });
+
+  it("confirms a delta update and handles partial failure with recovery actions", async () => {
+    const user = userEvent.setup();
+    const chapters = [
+      makeChapter({ id: 1, ordinal: 1, title: "Chapter 1" }),
+      makeChapter({ id: 2, ordinal: 2, title: "Chapter 2" }),
+      makeChapter({ id: 3, ordinal: 3, title: "Chapter 3" }),
+    ];
+    const novel = makeNovel({
+      id: "delta-saga",
+      title: "Delta Saga",
+      chapter_count: 5,
+      counts: { complete: 3 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+      last_update_result: makeUpdateResult({
+        status: "updates_available",
+        new: [
+          {
+            chapter_id: "new-1",
+            ordinal: 4,
+            volume: 0,
+            title: "A Fresh Chapter",
+            chapter_number: "4",
+          },
+          {
+            chapter_id: "new-2",
+            ordinal: 5,
+            volume: 0,
+            title: "Ashes of Dawn",
+            chapter_number: "5",
+          },
+        ],
+        counts: { new: 2, unchanged: 3, remote: 5, local: 3 },
+      }),
+    });
+    serveNovel(novel, chapters);
+    let updateCalls = 0;
+    const updatePayloads: unknown[] = [];
+    const partialJob = makeJob({
+      id: "job-update-partial",
+      type: "update",
+      status: "partial",
+      novel_id: novel.id,
+      message: "source_error",
+      result: {
+        mode: "update_new",
+        status: "partial",
+        saved: 1,
+        cached: 0,
+        failed: 1,
+        epub_path: null,
+        retained_epub: "C:\\Library\\novels\\delta-saga\\Delta Saga.epub",
+        failed_chapters: [
+          {
+            chapter_id: "new-2",
+            ordinal: 5,
+            title: "Ashes of Dawn",
+            error: { code: "source_error", message: "chapter failed" },
+          },
+        ],
+      },
+    });
+    server.use(
+      http.post(`${novelUrl(novel.id)}/update`, async ({ request }) => {
+        updateCalls += 1;
+        updatePayloads.push(await request.json());
+        return HttpResponse.json(
+          makeJob({
+            id: partialJob.id,
+            type: "update",
+            status: "queued",
+            novel_id: novel.id,
+          }),
+          { status: 202 },
+        );
+      }),
+      http.get(`${SERVICE_ENDPOINT}/api/jobs/${partialJob.id}`, () =>
+        HttpResponse.json(makeJobDetail(partialJob, [])),
+      ),
+    );
+
+    renderApp({ route: "/novels/delta-saga" });
+
+    await screen.findByRole("heading", { level: 2, name: "Delta Saga" });
+    await user.click(screen.getByRole("button", { name: "Update" }));
+
+    const confirm = await screen.findByRole("dialog", {
+      name: "Update Delta Saga?",
+    });
+    expect(within(confirm).getByText("2 new chapters")).toBeInTheDocument();
+    expect(
+      within(confirm).getByText("2 chapters to download + 1 EPUB rebuild"),
+    ).toBeInTheDocument();
+    expect(
+      within(confirm).getByText(/All existing \+ new/),
+    ).toBeInTheDocument();
+    expect(
+      within(confirm).getByText(/previous EPUB is kept/),
+    ).toBeInTheDocument();
+    expect(updateCalls).toBe(0);
+
+    await user.click(within(confirm).getByRole("button", { name: "Start update" }));
+
+    expect(await screen.findByText("Update queued.")).toBeInTheDocument();
+    await waitFor(() => expect(updateCalls).toBe(1));
+    expect(updatePayloads[0]).toEqual({ build: true });
+
+    const partial = await screen.findByRole("dialog", {
+      name: "Update partially failed",
+    });
+    expect(
+      within(partial).getByText(/1 new chapter could not be downloaded/),
+    ).toBeInTheDocument();
+    expect(
+      within(partial).getByText(/previous EPUB was kept/),
+    ).toBeInTheDocument();
+    expect(
+      within(partial).getByText("#5 — Ashes of Dawn"),
+    ).toBeInTheDocument();
+    expect(within(partial).getByText("chapter failed")).toBeInTheDocument();
+    expect(
+      within(partial).getByRole("button", { name: "Retry failed" }),
+    ).toBeEnabled();
+    expect(
+      within(partial).getByRole("button", { name: "Rebuild anyway" }),
+    ).toBeEnabled();
+  });
+
+  it("retries failed update chapters from the partial sheet", async () => {
+    const user = userEvent.setup();
+    const novel = makeNovel({
+      id: "partial-actions",
+      title: "Partial Actions",
+      chapter_count: 2,
+      counts: { complete: 1, failed: 1 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+      last_update_result: makeUpdateResult({
+        status: "updates_available",
+        counts: { new: 1, unchanged: 1, remote: 2, local: 1 },
+      }),
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+    const partialJob = makeJob({
+      id: "job-partial-actions",
+      type: "update",
+      status: "partial",
+      novel_id: novel.id,
+      result: {
+        status: "partial",
+        failed: 1,
+        retained_epub: "C:\\Library\\novels\\partial-actions\\Partial Actions.epub",
+        failed_chapters: [
+          {
+            chapter_id: "ch-2",
+            ordinal: 2,
+            title: "Chapter 2",
+            error: { message: "timed out" },
+          },
+        ],
+      },
+    });
+    const retryJob = makeJob({
+      id: "job-retry-actions",
+      type: "update",
+      status: "running",
+      novel_id: novel.id,
+    });
+    let updateCalls = 0;
+    let rebuildCalls = 0;
+    const rebuildPayloads: unknown[] = [];
+    server.use(
+      http.post(`${novelUrl(novel.id)}/update`, () => {
+        updateCalls += 1;
+        return HttpResponse.json(
+          makeJob({
+            id: updateCalls === 1 ? partialJob.id : retryJob.id,
+            type: "update",
+            status: "queued",
+            novel_id: novel.id,
+          }),
+          { status: 202 },
+        );
+      }),
+      http.post(
+        `${novelUrl(novel.id)}/rebuild`,
+        async ({ request }) => {
+          rebuildCalls += 1;
+          rebuildPayloads.push(await request.json());
+          return HttpResponse.json(
+            makeJob({
+              id: "job-rebuild-actions",
+              type: "rebuild",
+              status: "queued",
+              novel_id: novel.id,
+            }),
+            { status: 202 },
+          );
+        },
+      ),
+      http.get(`${SERVICE_ENDPOINT}/api/jobs/${partialJob.id}`, () =>
+        HttpResponse.json(makeJobDetail(partialJob, [])),
+      ),
+      http.get(`${SERVICE_ENDPOINT}/api/jobs/${retryJob.id}`, () =>
+        HttpResponse.json(makeJobDetail(retryJob, [])),
+      ),
+    );
+
+    renderApp({ route: "/novels/partial-actions" });
+
+    await screen.findByRole("heading", { level: 2, name: "Partial Actions" });
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    const confirm = await screen.findByRole("dialog", {
+      name: "Update Partial Actions?",
+    });
+    await user.click(
+      within(confirm).getByRole("button", { name: "Start update" }),
+    );
+
+    const partial = await screen.findByRole("dialog", {
+      name: "Update partially failed",
+    });
+    await user.click(
+      within(partial).getByRole("button", { name: "Retry failed" }),
+    );
+
+    expect(await screen.findByText("Retry queued.")).toBeInTheDocument();
+    await waitFor(() => expect(updateCalls).toBe(2));
+    expect(rebuildCalls).toBe(0);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("rebuilds anyway from the partial failure sheet", async () => {
+    const user = userEvent.setup();
+    const novel = makeNovel({
+      id: "partial-rebuild",
+      title: "Partial Rebuild",
+      chapter_count: 2,
+      counts: { complete: 1 },
+      status: "updates_available",
+      capabilities: FULL_CAPABILITIES,
+    });
+    serveNovel(novel, [makeChapter({ id: 1, ordinal: 1 })]);
+    const partialJob = makeJob({
+      id: "job-partial-rebuild",
+      type: "update",
+      status: "partial",
+      novel_id: novel.id,
+      result: {
+        status: "partial",
+        failed: 1,
+        retained_epub: "C:\\Library\\novels\\partial-rebuild\\Partial Rebuild.epub",
+        failed_chapters: [
+          {
+            chapter_id: "ch-2",
+            ordinal: 2,
+            title: "Chapter 2",
+            error: { message: "timed out" },
+          },
+        ],
+      },
+    });
+    let rebuildCalls = 0;
+    const rebuildPayloads: unknown[] = [];
+    server.use(
+      http.post(`${novelUrl(novel.id)}/update`, () =>
+        HttpResponse.json(
+          makeJob({
+            id: partialJob.id,
+            type: "update",
+            status: "queued",
+            novel_id: novel.id,
+          }),
+          { status: 202 },
+        ),
+      ),
+      http.post(`${novelUrl(novel.id)}/rebuild`, async ({ request }) => {
+        rebuildCalls += 1;
+        rebuildPayloads.push(await request.json());
+        return HttpResponse.json(
+          makeJob({
+            id: "job-rebuild-only",
+            type: "rebuild",
+            status: "queued",
+            novel_id: novel.id,
+          }),
+          { status: 202 },
+        );
+      }),
+      http.get(`${SERVICE_ENDPOINT}/api/jobs/${partialJob.id}`, () =>
+        HttpResponse.json(makeJobDetail(partialJob, [])),
+      ),
+    );
+
+    renderApp({ route: "/novels/partial-rebuild" });
+
+    await screen.findByRole("heading", { level: 2, name: "Partial Rebuild" });
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    const confirm = await screen.findByRole("dialog", {
+      name: "Update Partial Rebuild?",
+    });
+    await user.click(
+      within(confirm).getByRole("button", { name: "Start update" }),
+    );
+
+    const partial = await screen.findByRole("dialog", {
+      name: "Update partially failed",
+    });
+    await user.click(
+      within(partial).getByRole("button", { name: "Rebuild anyway" }),
+    );
+
+    expect(await screen.findByText("Rebuild queued.")).toBeInTheDocument();
+    await waitFor(() => expect(rebuildCalls).toBe(1));
+    expect(rebuildPayloads[0]).toEqual({ build: true });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("keeps the up-to-date badge after a no-change check refreshes the novel", async () => {

@@ -12,7 +12,7 @@ import {
   Pencil,
   RefreshCw,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { ApiError } from "../api/client";
@@ -23,16 +23,21 @@ import {
   rebuildNovel,
   updateNovel,
   useAllChaptersQuery,
+  useJobQuery,
   useNovelQuery,
   usePathsQuery,
 } from "../api/queries";
-import type { Novel } from "../api/types";
+import type { Job, Novel } from "../api/types";
 import { ChapterPanel } from "../components/ChapterPanel";
 import { EditNovelDialog } from "../components/EditNovelDialog";
 import { EmptyState } from "../components/EmptyState";
 import { NovelCover } from "../components/NovelCover";
 import { Skeleton } from "../components/Skeleton";
 import { UpdateCheckPanel } from "../components/UpdateCheckPanel";
+import {
+  UpdateConfirmDialog,
+  UpdatePartialDialog,
+} from "../components/UpdateDialogs";
 import { openPath, revealPath } from "../lib/diagnostics";
 import {
   formatDateTime,
@@ -91,6 +96,63 @@ export function NovelDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [pending, setPending] = useState<ActionKind | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false);
+  const [updateSubmitting, setUpdateSubmitting] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [trackedJobId, setTrackedJobId] = useState<string | null>(null);
+  const [partialJob, setPartialJob] = useState<Job | null>(null);
+  const [partialAction, setPartialAction] = useState<"retry" | "rebuild" | null>(
+    null,
+  );
+  const [partialError, setPartialError] = useState<string | null>(null);
+  const trackedJob = useJobQuery(trackedJobId ?? undefined);
+
+  useEffect(() => {
+    const job = trackedJob.data;
+    if (!job || !trackedJobId || job.id !== trackedJobId) {
+      return;
+    }
+    if (job.status === "partial") {
+      setPartialJob(job);
+      setPartialError(null);
+      setTrackedJobId(null);
+      setNotice({
+        tone: "danger",
+        text: "Update partially failed; the previous EPUB was kept.",
+        jobId: job.id,
+      });
+      return;
+    }
+    if (job.status === "succeeded") {
+      setNotice({
+        tone: "success",
+        text:
+          job.result?.status === "up_to_date"
+            ? "Update complete — already up to date."
+            : "Update complete.",
+        jobId: job.id,
+      });
+      setTrackedJobId(null);
+      return;
+    }
+    if (job.status === "failed") {
+      setNotice({
+        tone: "danger",
+        text: job.message || "Update failed.",
+        jobId: job.id,
+      });
+      setTrackedJobId(null);
+      return;
+    }
+    if (job.status === "cancelled") {
+      setNotice({
+        tone: "danger",
+        text: "Update cancelled; completed chapters were kept.",
+        jobId: job.id,
+      });
+      setTrackedJobId(null);
+    }
+  }, [trackedJob.data, trackedJobId]);
 
   if (novel.isPending) {
     return (
@@ -155,6 +217,19 @@ export function NovelDetailPage() {
   const canOpen = !busy && Boolean(item.epub_path);
   const canReveal = !busy && Boolean(paths.data?.novels_root);
 
+  async function invalidateNovelData(novelId: string) {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.novelRoot(novelId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.chaptersRoot(novelId),
+      }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.jobsRoot }),
+    ]);
+  }
+
   async function queueJob(
     kind: ActionKind,
     label: string,
@@ -172,20 +247,66 @@ export function NovelDetailPage() {
         text: `${label} queued.`,
         jobId: job.id,
       });
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.novelRoot(item.id),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.chaptersRoot(item.id),
-        }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.jobsRoot }),
-      ]);
+      await invalidateNovelData(item.id);
     } catch (caught) {
       setNotice({ tone: "danger", text: errorMessage(caught) });
     } finally {
       setPending(null);
+    }
+  }
+
+  function openUpdateConfirm() {
+    if (busy) {
+      return;
+    }
+    setUpdateError(null);
+    setUpdateConfirmOpen(true);
+  }
+
+  async function handleConfirmUpdate() {
+    if (busy || updateSubmitting) {
+      return;
+    }
+    setUpdateSubmitting(true);
+    setUpdateError(null);
+    try {
+      const job = await updateNovel(item.id, { build: true });
+      setUpdateConfirmOpen(false);
+      setPartialJob(null);
+      setPartialError(null);
+      setTrackedJobId(job.id);
+      setNotice({ tone: "success", text: "Update queued.", jobId: job.id });
+      await invalidateNovelData(item.id);
+    } catch (caught) {
+      setUpdateError(errorMessage(caught));
+    } finally {
+      setUpdateSubmitting(false);
+    }
+  }
+
+  async function handlePartialAction(kind: "retry" | "rebuild") {
+    if (!partialJob || partialAction) {
+      return;
+    }
+    setPartialAction(kind);
+    setPartialError(null);
+    try {
+      const job =
+        kind === "retry"
+          ? await updateNovel(item.id, { build: true })
+          : await rebuildNovel(item.id, { build: true });
+      setPartialJob(null);
+      if (kind === "retry") {
+        setTrackedJobId(job.id);
+        setNotice({ tone: "success", text: "Retry queued.", jobId: job.id });
+      } else {
+        setNotice({ tone: "success", text: "Rebuild queued.", jobId: job.id });
+      }
+      await invalidateNovelData(item.id);
+    } catch (caught) {
+      setPartialError(errorMessage(caught));
+    } finally {
+      setPartialAction(null);
     }
   }
 
@@ -378,11 +499,7 @@ export function NovelDetailPage() {
             <button
               type="button"
               className="button-secondary"
-              onClick={() =>
-                void queueJob("update", "Update", () =>
-                  updateNovel(item.id, { build: true }),
-                )
-              }
+              onClick={openUpdateConfirm}
               disabled={!canUpdate}
               title={
                 canDiff && total !== null && total > 0
@@ -503,6 +620,36 @@ export function NovelDetailPage() {
         novel={item}
         onOpenChange={setEditOpen}
         onSaved={handleSaved}
+      />
+
+      <UpdateConfirmDialog
+        open={updateConfirmOpen}
+        novel={item}
+        busy={updateSubmitting}
+        error={updateError}
+        onOpenChange={(open) => {
+          if (!updateSubmitting) {
+            setUpdateConfirmOpen(open);
+            if (!open) {
+              setUpdateError(null);
+            }
+          }
+        }}
+        onConfirm={() => void handleConfirmUpdate()}
+      />
+
+      <UpdatePartialDialog
+        job={partialJob}
+        busyAction={partialAction}
+        error={partialError}
+        onClose={() => {
+          if (!partialAction) {
+            setPartialJob(null);
+            setPartialError(null);
+          }
+        }}
+        onRetryFailed={() => void handlePartialAction("retry")}
+        onRebuildAnyway={() => void handlePartialAction("rebuild")}
       />
     </div>
   );

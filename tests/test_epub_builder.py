@@ -3,10 +3,13 @@ Unit tests for the epub_builder module.
 """
 
 import os
+import re
 import shutil
 import tempfile
 import unittest
 import zipfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
@@ -371,26 +374,93 @@ class TestEpubBuilder(unittest.TestCase):
 
     def test_build_epub_auto_nests_defaults_when_output_dir_is_default(self):
         """When output_dir is default or None, build_epub auto-nests under output/<slug>/pandoc_defaults.yaml."""
-        from unittest.mock import patch
-
         ch1 = Chapter(1, "1 Start", "Chapter 1", "<p>Content</p>")
 
+        def write_pandoc_output(cmd, **kwargs):
+            with open(cmd[2], encoding="utf-8") as handle:
+                defaults = handle.read()
+            output_file = re.search(
+                r'^output-file: "(.+)"$', defaults, re.MULTILINE
+            )
+            assert output_file is not None
+            with open(output_file.group(1), "w", encoding="utf-8") as handle:
+                handle.write("epub")
+            return SimpleNamespace(returncode=0, stderr="")
+
         with patch("config.OUTPUT_DIR", self.test_dir):
-            with patch("subprocess.run") as mock_run:
-                mock_run.return_value.returncode = 0
-                build_epub(
+            with patch("subprocess.run", side_effect=write_pandoc_output):
+                epub_path = build_epub(
                     chapters=[ch1],
                     output_dir=self.test_dir,  # base default root
                     book_title="My Great Novel",
                     css_file=None,
                 )
 
-        expected_defaults = os.path.join(self.test_dir, "my-great-novel", "pandoc_defaults.yaml")
+        expected_defaults = os.path.join(
+            self.test_dir, "my-great-novel", "pandoc_defaults.yaml"
+        )
         self.assertTrue(os.path.exists(expected_defaults))
+        self.assertTrue(os.path.exists(epub_path))
         with open(expected_defaults, encoding="utf-8") as f:
             content = f.read()
         self.assertIn('title: "My Great Novel"', content)
         self.assertIn("my-great-novel.epub", content)
+
+    def test_build_epub_replaces_existing_epub_atomically(self):
+        novel_dir = os.path.join(self.test_dir, "atomic")
+        os.makedirs(novel_dir, exist_ok=True)
+        epub_path = os.path.join(novel_dir, "atomic.epub")
+        with open(epub_path, "wb") as f:
+            f.write(b"old-good-epub")
+
+        ch1 = Chapter(1, "1 Start", "Chapter 1", "<p>Fresh content.</p>")
+        result = build_epub(
+            chapters=[ch1],
+            output_dir=novel_dir,
+            epub_filename="atomic.epub",
+            book_title="Atomic Novel",
+            css_file=None,
+        )
+
+        self.assertEqual(result, os.path.abspath(epub_path))
+        with open(epub_path, "rb") as f:
+            self.assertNotEqual(f.read(), b"old-good-epub")
+        leftovers = [
+            name
+            for name in os.listdir(novel_dir)
+            if name.endswith(".tmp.epub")
+        ]
+        self.assertEqual(leftovers, [])
+
+    def test_build_epub_failure_keeps_previous_epub_and_removes_temp(self):
+        novel_dir = os.path.join(self.test_dir, "failed")
+        os.makedirs(novel_dir, exist_ok=True)
+        epub_path = os.path.join(novel_dir, "failed.epub")
+        with open(epub_path, "wb") as f:
+            f.write(b"old-good-epub")
+
+        ch1 = Chapter(1, "1 Start", "Chapter 1", "<p>Fresh content.</p>")
+        with patch(
+            "subprocess.run",
+            return_value=SimpleNamespace(returncode=1, stderr="boom"),
+        ):
+            with self.assertRaises(RuntimeError):
+                build_epub(
+                    chapters=[ch1],
+                    output_dir=novel_dir,
+                    epub_filename="failed.epub",
+                    book_title="Failed Novel",
+                    css_file=None,
+                )
+
+        with open(epub_path, "rb") as f:
+            self.assertEqual(f.read(), b"old-good-epub")
+        leftovers = [
+            name
+            for name in os.listdir(novel_dir)
+            if name.endswith(".tmp.epub")
+        ]
+        self.assertEqual(leftovers, [])
 
 
     def test_sanitize_saved_chapter_file(self):

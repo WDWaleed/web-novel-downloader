@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from service.wndownloader_service.core.errors import SourceError
 from service.wndownloader_service.core.types import (
     ChapterContent,
     ChapterRef,
@@ -65,10 +66,13 @@ class FakeAdapter:
         chapters: list[ChapterRef] | None = None,
         *,
         name: SourceName = "novelight",
+        fail_ids: set[str] | None = None,
     ) -> None:
         self.name = name
         self.metadata = metadata or fixture_metadata()
         self.chapters = list(fixture_chapters() if chapters is None else chapters)
+        self.fail_ids = set(fail_ids or ())
+        self.fetched: list[str] = []
         self.metadata_calls = 0
         self.index_calls = 0
         self.chapter_calls = 0
@@ -106,6 +110,15 @@ class FakeAdapter:
 
     def fetch_chapter(self, ref: ChapterRef) -> ChapterContent:
         self.chapter_calls += 1
+        self.fetched.append(ref.source_chapter_id)
+        if ref.source_chapter_id in self.fail_ids:
+            raise SourceError(
+                "chapter failed",
+                details={
+                    "chapter_id": ref.source_chapter_id,
+                    "ordinal": ref.ordinal,
+                },
+            )
         return ChapterContent(
             chapter_id=ref.source_chapter_id,
             title=ref.title,

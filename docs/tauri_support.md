@@ -1,6 +1,6 @@
 # WNDownloader desktop — development and support
 
-Status: **M8.2 manual update checks and badges**, on top of the
+Status: **M8.3 one-click update and rebuild**, on top of the
 `v2.0.0-alpha.2` library/API service. M6 adds the Tauri shell, supervised
 Python sidecar, React app shell, generated API client, and Windows integration.
 M7 adds the library screen, add-novel preview flow, novel detail and virtualized
@@ -9,8 +9,10 @@ with live job progress, per-chapter logs, polling fallback, and confirmed
 cancellation. M8.2 adds manual update checks from the library and detail
 screens, update counts and chapter diff previews, last-check errors with Retry,
 update badges with an updates-available filter, and manual-only presentation for
-Fenrir Realm. M8.2 does not tag `v2.0.0-beta.1`; that tag remains scheduled for
-M8.6, after the library, job, and settings screens are complete.
+Fenrir Realm. M8.3 adds one-click delta updates with a confirmation sheet,
+atomic EPUB replacement, and partial-failure recovery through Retry failed or
+Rebuild anyway. M8.3 does not tag `v2.0.0-beta.1`; that tag remains scheduled
+for M8.6, after the library, job, and settings screens are complete.
 
 The desktop app is a Windows-only Tauri 2 application. React never opens SQLite,
 chapter files, covers, or EPUBs. It reads and mutates library state through the
@@ -164,10 +166,23 @@ and the action bar:
   panel with its capability note instead of check actions.
 - **Download missing** downloads chapters that are not complete (disabled when
   nothing is missing).
-- **Update** checks and downloads new chapters (requires an index with diff
-  support and at least one indexed chapter).
-- **Rebuild** rebuilds the EPUB from completed chapters (requires at least one
-  completed chapter).
+- **Update** opens a confirmation sheet showing the known new-chapter count,
+  estimated work (downloads plus one EPUB rebuild), the **All existing + new**
+  rebuild rule (including retained removed chapters), and a previous-EPUB safety
+  note. Starting the update checks for new chapters, downloads only new or
+  incomplete chapters, skips complete IDs with valid cached files, and rebuilds
+  the EPUB from all complete and retained removed rows ordered by ordinal.
+  Requires an index with diff support and at least one indexed chapter. The
+  rebuild writes a temporary EPUB and replaces the target only after Pandoc
+  succeeds. If any new chapter fails, the job is marked **partial**, the
+  previous EPUB is kept, and a failure sheet lists the failed chapters with
+  **Retry failed** (requeues a delta update for the remaining chapters) and
+  **Rebuild anyway** (explicitly rebuilds from all complete local chapters,
+  including newly saved ones).
+- **Rebuild** rebuilds the EPUB offline from complete and retained removed
+  chapters with files ordered by ordinal (requires at least one completed
+  chapter). With no complete chapters the job reports `no_chapters` and does
+  not build.
 - **Open EPUB** opens the existing EPUB with the default handler; **Reveal
   files** opens the novel's folder in Explorer.
 - **Edit metadata** opens the metadata, cover, stylesheet, and settings dialog.
@@ -598,6 +613,19 @@ with live SSE frames. Cancelling a queued job finishes it immediately as
 `cancelled`; cancelling a running job sets `cancel_requested` and is observed
 only at chapter boundaries, emitting `job_cancelled` and `job_finished`.
 Completed chapters stay saved, and cancelled updates retain any previous EPUB.
+An update job diffs the source index against the manifest, downloads only new
+or incomplete chapters in source order, and skips complete IDs with matching
+cached files. When every new chapter succeeds it rebuilds the EPUB from
+database rows whose state is `complete` or `removed` and that have a file,
+ordered by ordinal; removed rows remain in the database and stay in the rebuild
+input. Pandoc compiles to a sibling temporary EPUB and the target is replaced
+with `os.replace` only after success, so a failed build leaves the previous
+EPUB untouched and removes temporary files. Any failed chapter marks the job
+`partial`, retains the previous EPUB, and records failed-chapter details in the
+job result for retry or explicit **Rebuild anyway**; a retry update downloads
+only chapters still missing from the manifest, while an explicit rebuild uses
+all complete local chapters including newly saved ones. An empty rebuild
+returns `no_chapters` instead of building.
 
 Scheduled checks fetch metadata and the remote index only; they never fetch a
 chapter page and never depend on a local manifest. The latest check outcome is
@@ -689,10 +717,20 @@ challenge and source failures with Retry, card error summaries, the Updates
 available quick filter, Fenrir manual-only states, and no-change checks that
 leave the Up to date badge unchanged.
 
+M8.3 gate evidence (2026-12-19): 605 Python tests (3 skipped, OK) with ruff and
+mypy clean, 101 desktop tests across 15 files, `tsc --noEmit`, and the Vite
+production build pass. Coverage includes fake-source update integration (3
+existing + 3 new chapters -> exactly 3 downloads and an ordered 6-chapter EPUB),
+partial failure retaining the previous EPUB with failed-chapter details, retry
+downloading only the failed chapter, explicit Rebuild anyway including newly
+saved chapters, removed rows in ordinal order, atomic Pandoc replacement and
+failure cleanup, the update confirmation and partial-failure desktop dialogs,
+and `no_chapters` results.
+
 ## Release status
 
 - `v2.0.0-alpha.2` remains the latest tag and describes the service/API layer.
-- M6, M7, M8.1, and M8.2 are committed without a tag. `v2.0.0-beta.1` is reserved
-  for M8.6, after the feature-complete desktop UI.
+- M6, M7, M8.1, M8.2, and M8.3 are committed without a tag. `v2.0.0-beta.1` is
+  reserved for M8.6, after the feature-complete desktop UI.
 - Packaging, the bundled service executable, installer validation, and updater
   signing remain M9–M10 work. Until then, `tauri dev` is the supported path.
