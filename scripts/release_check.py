@@ -14,7 +14,25 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
+VERSION_PATTERN = re.compile(
+    r"^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$"
+)
+_PRERELEASE_PATTERN = re.compile(
+    r"^(?P<base>\d+\.\d+\.\d+)-(?P<stage>alpha|beta|rc)\.(?P<number>\d+)$"
+)
+_STAGE_MARKERS = {"alpha": "a", "beta": "b", "rc": "rc"}
+
+
+def normalize_version(version: str) -> str:
+    """Normalize ``2.0.0-alpha.1`` to the PEP 440 form ``2.0.0a1``."""
+    match = _PRERELEASE_PATTERN.fullmatch(version)
+    if match is None:
+        return version
+    return (
+        f"{match.group('base')}"
+        f"{_STAGE_MARKERS[match.group('stage')]}"
+        f"{match.group('number')}"
+    )
 
 
 def read_project_version() -> str:
@@ -61,14 +79,19 @@ def main(argv: list[str] | None = None) -> int:
     errors: list[str] = []
 
     if not VERSION_PATTERN.fullmatch(version):
-        errors.append(f"pyproject version {version!r} is not MAJOR.MINOR.PATCH")
+        errors.append(
+            f"pyproject version {version!r} is not MAJOR.MINOR.PATCH "
+            "or MAJOR.MINOR.PATCH-(alpha|beta|rc).N"
+        )
     if tag != f"v{version}":
         errors.append(
             f"tag {tag!r} does not match pyproject version {version!r}"
         )
 
     lock_version = read_lock_version()
-    if lock_version != version:
+    if lock_version is None or (
+        normalize_version(lock_version) != normalize_version(version)
+    ):
         errors.append(
             f"uv.lock version {lock_version!r} does not match "
             f"pyproject version {version!r}; run `uv lock`"

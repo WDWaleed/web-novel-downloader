@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.0.0-alpha.1] - 2027-01-22
+
+v2.0.0-alpha.1 starts the desktop service boundary. The service package, typed source protocol, and cancellable engine land alongside the unchanged CLI and source adapters. The only HTTP route is `/api/health`; authentication, the SQLite library, and job APIs are scheduled for `v2.0.0-alpha.2` (M5).
+
+### Added
+
+- **M4 — Service package, configuration, and source protocol (`45ab6b6`):** Added `service/wndownloader_service/` with bundle-safe `ServiceConfig` paths, environment overrides (`WNDOWNLOADER_DATA_DIR`, `WNDOWNLOADER_LOG_DIR`, host/port, and feature flags), feature flags, and resource resolution that uses `sys._MEIPASS` when frozen instead of the current working directory. Added the `core/` contracts from the plan: `SourceCapabilities`, `NovelMetadata`, `ChapterRef`, `ChapterContent`, the `SourceAdapter` protocol, the stable error envelope with `ChapterGap`/`EndOfSeries` control signals, and sequenced `JobEvent` values. Added a minimal FastAPI factory exposing only `/api/health`. Runtime dependencies are `fastapi`, `uvicorn`, `pydantic`, and `platformdirs`; `httpx` is in `dev` and `pyinstaller` is in a new `build` extra.
+- **M4 — Service source adapters (`17a99e5`):** Added `NovelightAdapter`, `FenrirAdapter`, and `RoyalRoadAdapter` plus a source registry. Adapters reuse the existing source-local fetchers and parsers, preserve Novelight stable IDs and Royal Road's merged inline/table TOC, challenge typing, and Playwright fallback, and convert chapter failures into typed errors instead of printing or exiting. Fenrir plans a bounded sequential probe range and surfaces `ChapterGap`/`EndOfSeries`; update modes remain unavailable for it. A source-boundary test proves `service/` does not import Rich.
+- **M4 — Cancellable download and update engine (`6918afa`):** Added `core/engine.py` with `download_selection`, `check_updates`, `update_new`, and `rebuild`. The engine resolves metadata and index, diffs stable IDs before syncing ordinals, fetches and saves chapters atomically through the existing manifest, emits ordered `JobEvent`s (`job_started`, `metadata_resolved`, `index_resolved`, `chapter_started`, `chapter_saved`, `chapter_skipped`, `chapter_failed`, `job_progress`, `job_completed`, `job_cancelled`, `job_failed`), and honors a cooperative cancel callback at chapter boundaries. Fenrir gaps use the CLI's three-miss tolerance and an explicit end marker stops the run cleanly. One adapter instance is created per job and closed in `finally`, and a process-wide lock prevents concurrent source jobs. Delta updates rebuild the library-scope EPUB only when every requested chapter succeeds; failed or cancelled updates retain the previous EPUB. Rebuilds are offline and manifest-driven.
+
+### Changed
+
+- **M4 — Prerelease version and release checks (close-out):** The distribution/service version is `2.0.0-alpha.1` (`uv` records the PEP 440 form `2.0.0a1`). `scripts/release_check.py` now accepts `X.Y.Z-(alpha|beta|rc).N` tags and normalizes prerelease spellings before comparing `uv.lock`. Added the `service*` package discovery and package-data entries so the service ships with the distribution.
+
+### Tests
+
+- **M4 — Offline service regression matrix:** `tests/service/` covers configuration defaults and overrides, bundle-safe resources, the health route, the adapter protocol, all three adapters, and the engine's ordering, resume/force, cancellation, per-chapter failure continuation, empty-content failure, volume layout, Fenrir gap/end handling, update checks and delta downloads, retained EPUBs, offline rebuilds, and process-wide job serialization. Final offline suite: **441 tests, 2 skipped, OK**. The skips are the opt-in live Novelight watermark audit and the live browser smoke; the default suite makes no live site or browser requests.
+
 ## [v1.3.0] - 2027-01-21
 
 v1.3.0 delivers `FF-01`, `FF-02`, and `FF-05`: machine-readable run reports, manifest-based update checks and delta downloads, and source-aware browser profile commands. The existing CLI contract and all three source adapters remain compatible. `FF-03` (batch queue), `FF-04` (per-volume/alternate exports), `FF-06` (cover URL override), and `FF-07` (raw cache/reparse) remain scheduled for `v2.1+`.

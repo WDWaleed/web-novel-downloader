@@ -1216,7 +1216,7 @@ wheels = [
 
 [[package]]
 name = "wndownloader"
-version = "1.3.0"
+version = "2.0.0a1"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

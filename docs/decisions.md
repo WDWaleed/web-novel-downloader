@@ -450,3 +450,22 @@
 - Version `1.3.0` in `pyproject.toml` and `uv.lock`; tag `v1.3.0` message: "CLI update check, report, and profile features".
 - Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (**382 tests, 2 skipped, OK**). The skips are the opt-in live Novelight watermark audit and the live browser smoke; the default suite makes no live site or browser requests. `scripts/release_check.py --tag v1.3.0 --require-at-head` passes after tagging, and the working tree is clean.
 - Deviations: update modes are not available on Fenrir Realm (documented above), `--new-only` always rebuilds the library scope rather than the selected scope, and profile commands are CLI-only until the M9 UI consumes the same `profiles.py` helpers. FF-03/04/06/07 remain deferred to v2.1+ as planned. The release date uses the planned 2027-01-21 commit date.
+
+## 2027-01-22 - M4 close-out and v2.0.0-alpha.1 prerelease
+
+### Service foundation decisions
+
+- Service code lives under `service/wndownloader_service/` and is imported as `service.wndownloader_service.*`; its `core/` package is nested under the service package so the CLI root modules and the service boundary stay separate.
+- `ServiceConfig` is frozen and resolves `%LOCALAPPDATA%\WNDownloader` through `platformdirs` by default, with `WNDOWNLOADER_DATA_DIR`, `WNDOWNLOADER_LOG_DIR`, `WNDOWNLOADER_SERVICE_HOST`, `WNDOWNLOADER_SERVICE_PORT`, and `WNDOWNLOADER_FEATURE_*` overrides. Resource lookups use the PyInstaller `sys._MEIPASS` root when frozen and never depend on the current working directory.
+- M4 exposes only `/api/health` without authentication. Authentication, the SQLite library, the durable job queue, and the event stream remain M5 work; the engine is intentionally callable without HTTP so those layers can wrap it.
+- Each engine job creates exactly one source adapter, closes it in a `finally`, and holds a process-wide source lock. A second source job fails with `conflict` instead of racing the sites or browser profiles; `rebuild` takes the same lock because it writes the EPUB and chapter files but creates no adapter.
+- `download_selection` compiles the selected chapter scope. `update_new` and `rebuild` compile the manifest-scope library so the EPUB always contains every complete local chapter. A failed or cancelled update retains the previous EPUB; a cancelled download does not start a new build. This is the service counterpart of D9's partial-update rule.
+- `check_updates` and `update_new` diff stable IDs before `manifest.sync_index()`, then sync ordinals. Fenrir Realm rejects both modes. The engine applies the CLI's `MAX_GAP = 3` tolerance only to sources without a remote index; indexed sources continue past individual chapter failures, and an explicit Fenrir end marker stops the run with `end_of_series`.
+- The engine accepts a `NovelMetadata` value for `rebuild` and does not fetch covers. Cover acquisition and persisted per-novel settings belong to the M5 library and M7 metadata work; the engine passes an optional cover path to the existing EPUB builder.
+- `pydantic` remains a declared service dependency for FastAPI request/response models in M5. M4 does not define API schemas beyond the health payload.
+
+### Version and release evidence
+
+- Version `2.0.0-alpha.1` in `pyproject.toml`, with the tag `v2.0.0-alpha.1`. `importlib.metadata` and `uv.lock` normalize the version to PEP 440 form `2.0.0a1`; `scripts/release_check.py` normalizes `-(alpha|beta|rc).N` spellings before comparing the lock and accepts prerelease tags.
+- Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (**441 tests, 2 skipped, OK**). The skips are the opt-in live Novelight watermark audit and the live browser smoke; the default suite makes no live site or browser requests. `scripts/release_check.py --tag v2.0.0-alpha.1 --require-at-head` passes after tagging, and the working tree is clean.
+- Deviations: the service has no console entry point yet and is run through the FastAPI factory; `docs/tauri_support.md` is created as a local-only handshake document and will be force-added when the service becomes user-facing; the engine's cancelled-download policy skips the partial EPUB build instead of compiling on interrupt. The release date uses the planned 2027-01-22 commit date.

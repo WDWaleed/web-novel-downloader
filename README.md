@@ -54,8 +54,8 @@
 
 ## Project phases
 
-- **CLI v1.2.0 (current):** Novelight, Fenrir Realm, and Royal Road downloads with manifest-validated resume, workflow enforcement, source-local pacing, shared browser/workflow layers, and Pandoc EPUB output. The CLI remains the reference implementation and compatibility entry point; `scraper.py` and the flags documented below are the stable contract.
-- **v1.3.0:** Add reports, update checks, and profile commands (FF-01, FF-02, FF-05).
+- **CLI v1.3.0:** Novelight, Fenrir Realm, and Royal Road downloads with manifest-validated resume, workflow enforcement, source-local pacing, shared browser/workflow layers, Pandoc EPUB output, machine-readable reports, update checks/delta downloads, and source-aware browser profile commands. The CLI remains the reference implementation and compatibility entry point; `scraper.py` and the flags documented below are the stable contract.
+- **v2.0.0-alpha.1 (current):** Service foundation for the desktop app: a `service/wndownloader_service` package, bundle-safe configuration, typed source adapters, and a cancellable download/update/rebuild engine. The HTTP surface currently exposes `/api/health`; library, job, and scheduler APIs arrive with `v2.0.0-alpha.2`.
 - **v2.0.0:** Ship the local-first Tauri 2 desktop app, FastAPI service, and SQLite library with auto-update.
 - The detailed desktop plan and audit findings are local-only planning documents (`docs/tauri_implementation.md`, `docs/findings/`) and are not published with the repository.
 
