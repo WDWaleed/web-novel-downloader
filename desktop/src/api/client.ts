@@ -135,7 +135,19 @@ export async function apiFetch<T>(
     headers,
     body,
   });
+  return decodeResponse<T>(response);
+}
 
+/** Send a raw body (such as an image upload) and decode a JSON response. */
+export async function apiSend<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await authorizedFetch(path, init);
+  return decodeResponse<T>(response);
+}
+
+async function decodeResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     throw await ApiError.fromResponse(response);
   }

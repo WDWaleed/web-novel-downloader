@@ -140,6 +140,7 @@ def api_request(
     *,
     token: str | None = TOKEN,
     json: Any = None,
+    content: bytes | str | None = None,
     headers: dict[str, str] | None = None,
     params: dict[str, Any] | None = None,
 ) -> httpx.Response:
@@ -156,6 +157,7 @@ def api_request(
                 path,
                 headers=request_headers,
                 json=json,
+                content=content,
                 params=params,
             )
 

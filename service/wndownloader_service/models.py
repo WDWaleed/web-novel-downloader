@@ -25,6 +25,10 @@ class NovelRow:
     language: str
     cover_url: str | None
     cover_path: str | None
+    cover_local_path: str | None
+    cover_source_path: str | None
+    epub_filename: str | None
+    css_path: str | None
     status: str
     auto_update: bool
     auto_apply_updates: bool
@@ -54,6 +58,10 @@ class NovelRow:
             language=str(row["language"]),
             cover_url=_optional(row["cover_url"]),
             cover_path=_optional(row["cover_path"]),
+            cover_local_path=_optional(row["cover_local_path"]),
+            cover_source_path=_optional(row["cover_source_path"]),
+            epub_filename=_optional(row["epub_filename"]),
+            css_path=_optional(row["css_path"]),
             status=str(row["status"]),
             auto_update=bool(row["auto_update"]),
             auto_apply_updates=bool(row["auto_apply_updates"]),

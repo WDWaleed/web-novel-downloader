@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -627,6 +628,38 @@ class RebuildTests(EngineTestBase):
             ["chapter_0001.html", "chapter_0002.html"],
         )
         self.assertEqual(result.epub_path, first.epub_path)
+
+    def test_rebuild_uses_edited_metadata_cover_css_and_filename(self) -> None:
+        first, builder = self.seed(2)
+        cover_path = str(self.novel_dir / "cover-local.jpg")
+        css_file = str(self.novel_dir / "styles" / "override.css")
+        engine = Engine(
+            library_root=self.library,
+            job_id="job-2",
+            adapter_factory=lambda source: FakeAdapter(2),
+            epub_builder=builder,
+            css_file=css_file,
+            cover_path=cover_path,
+            epub_filename="Custom Book.epub",
+            delay=0,
+            sleep=lambda seconds: None,
+        )
+        edited = replace(
+            first.metadata,
+            title="Edited Title",
+            author="Edited Author",
+        )
+
+        result = engine.rebuild(edited)
+
+        self.assertEqual(result.status, "complete")
+        call = builder.calls[-1]
+        self.assertEqual(call["epub_filename"], "Custom Book.epub")
+        self.assertEqual(call["book_title"], "Edited Title")
+        self.assertEqual(call["book_author"], "Edited Author")
+        self.assertEqual(call["cover_image"], cover_path)
+        self.assertEqual(call["css_file"], css_file)
+        self.assertTrue(str(result.epub_path).endswith("Custom Book.epub"))
 
     def test_rebuild_without_saved_chapters_raises_not_found(self) -> None:
         events: list[JobEvent] = []

@@ -26,6 +26,11 @@ from service.wndownloader_service.core.events import EventSink, JobEvent, JobEve
 from service.wndownloader_service.core.protocol import SourceAdapter
 from service.wndownloader_service.core.types import NovelMetadata, SourceName
 from service.wndownloader_service.models import JobRow, NovelRow
+from service.wndownloader_service.presentation import (
+    CoverFetcher,
+    fetch_remote_cover,
+    store_source_cover,
+)
 from service.wndownloader_service.sources import create_adapter
 
 logger = logging.getLogger(__name__)
@@ -244,9 +249,11 @@ class ServiceJobExecutor:
         context: AppContext,
         *,
         adapter_factory: AdapterFactory = create_adapter,
+        cover_fetcher: CoverFetcher = fetch_remote_cover,
     ) -> None:
         self.context = context
         self.adapter_factory = adapter_factory
+        self.cover_fetcher = cover_fetcher
 
     def run(
         self,
@@ -281,6 +288,8 @@ class ServiceJobExecutor:
             cancel=cancel,
             adapter_factory=self.adapter_factory,
             cover_path=_absolute_cover(self.context, novel),
+            css_file=_absolute_css(self.context, novel),
+            epub_filename=novel.epub_filename,
         )
         if job.type == "download":
             result = engine.download_selection(
@@ -458,11 +467,27 @@ class ServiceJobExecutor:
             cover_url=metadata.cover_url,
             metadata_json=metadata.metadata,
         )
+        current = updated or self.context.novels.require(novel.id)
+        cover_saved = False
+        if metadata.cover_url:
+            fetched = self.cover_fetcher(metadata.cover_url)
+            if fetched is not None:
+                data, suffix = fetched
+                current = store_source_cover(
+                    self.context, current, data, suffix=suffix
+                )
+                cover_saved = True
+            else:
+                logger.info(
+                    "Metadata refresh kept the existing cover for %s.",
+                    novel.id,
+                )
         return JobExecution(
             result={
                 "title": metadata.title,
                 "author": metadata.author,
                 "updated": updated is not None,
+                "cover_saved": cover_saved,
             }
         )
 
@@ -570,6 +595,16 @@ def _absolute_cover(context: AppContext, novel: NovelRow) -> str | None:
         return None
     try:
         path = context.files.resolve(novel.cover_path)
+    except Exception:
+        return None
+    return str(path) if path.is_file() else None
+
+
+def _absolute_css(context: AppContext, novel: NovelRow) -> str | None:
+    if not novel.css_path:
+        return None
+    try:
+        path = context.files.resolve(novel.css_path)
     except Exception:
         return None
     return str(path) if path.is_file() else None

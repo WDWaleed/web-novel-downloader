@@ -218,8 +218,8 @@ export function NovelDetailPage() {
     }
   }
 
-  function handleSaved(updated: Novel) {
-    setNotice({ tone: "success", text: "Metadata saved." });
+  function handleSaved(updated: Novel, message = "Metadata saved.") {
+    setNotice({ tone: "success", text: message });
     queryClient.setQueryData(queryKeys.novel(updated.id), updated);
     void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoot });
   }

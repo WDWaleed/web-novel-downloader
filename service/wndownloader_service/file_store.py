@@ -136,11 +136,25 @@ class FileStore:
         )
 
     def write_cover(
-        self, novel_id: str, data: bytes, *, suffix: str = ".jpg"
+        self,
+        novel_id: str,
+        data: bytes,
+        *,
+        suffix: str = ".jpg",
+        variant: str = "cover",
     ) -> Path:
         safe_suffix = suffix if re.fullmatch(r"\.[A-Za-z0-9]{1,8}", suffix) else ".jpg"
+        safe_variant = _SAFE_ID.sub("_", variant).strip("._") or "cover"
         return self.atomic_write_bytes(
-            f"{self.novel_relative_dir(novel_id)}/cover{safe_suffix.casefold()}", data
+            f"{self.novel_relative_dir(novel_id)}/"
+            f"{safe_variant}{safe_suffix.casefold()}",
+            data,
+        )
+
+    def write_override_css(self, novel_id: str, text: str) -> Path:
+        """Store a per-novel EPUB stylesheet override below ``styles``."""
+        return self.atomic_write_text(
+            f"{self.novel_relative_dir(novel_id)}/styles/override.css", text
         )
 
     def delete_relative(self, relative: str | Path) -> bool:

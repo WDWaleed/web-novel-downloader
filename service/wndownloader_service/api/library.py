@@ -21,6 +21,7 @@ from service.wndownloader_service.api.schemas import (
     AddNovelRequest,
     ChapterListOut,
     ChapterOut,
+    CssOverrideIn,
     DeleteNovelOut,
     DownloadRequest,
     DuplicateNovelOut,
@@ -40,6 +41,7 @@ from service.wndownloader_service.core.errors import (
     ConflictError,
     FilesystemError,
     NotFoundError,
+    SourceError,
     UnsupportedCapability,
     ValidationError,
 )
@@ -49,6 +51,16 @@ from service.wndownloader_service.core.types import (
     SourceCapabilities,
 )
 from service.wndownloader_service.models import NovelRow
+from service.wndownloader_service.presentation import (
+    MAX_COVER_BYTES,
+    fetch_remote_cover,
+    remove_css,
+    remove_local_cover,
+    sniff_image_type,
+    store_css,
+    store_local_cover,
+    store_source_cover,
+)
 from service.wndownloader_service.repositories import CHAPTER_STATES
 from utils import detect_source
 
@@ -193,14 +205,19 @@ def patch_novel(
     context: ContextDep,
     adapter_factory: AdapterFactoryDep,
 ) -> NovelOut:
-    """Update display and auto-update settings."""
+    """Update display, presentation, and auto-update settings."""
     context.novels.require(novel_id)
     fields = payload.model_dump(exclude_unset=True)
-    for required in ("title", "author"):
-        if required in fields and fields[required] is None:
-            raise ValidationError(
-                f"{required} cannot be null.", details={"field": required}
-            )
+    if "title" in fields and fields["title"] is None:
+        raise ValidationError(
+            "title cannot be null.", details={"field": "title"}
+        )
+    if "author" in fields and fields["author"] is None:
+        fields["author"] = ""
+    if "description" in fields and fields["description"] is None:
+        fields["description"] = ""
+    if "language" in fields and fields["language"] is None:
+        fields["language"] = "en"
     updated = context.novels.update(novel_id, **fields)
     if updated is None:
         raise NotFoundError("novel not found.", details={"novel_id": novel_id})
@@ -364,6 +381,137 @@ def download_cover(novel_id: str, context: ContextDep) -> Response:
         media_type=media_type,
         filename=path.name,
         range_header=None,
+    )
+
+
+@router.put("/novels/{novel_id}/cover/local", response_model=NovelOut)
+async def upload_local_cover(
+    novel_id: str,
+    request: Request,
+    context: ContextDep,
+    adapter_factory: AdapterFactoryDep,
+) -> NovelOut:
+    """Store a user-uploaded cover as the highest-priority image."""
+    novel = context.novels.require(novel_id)
+    data = await request.body()
+    if not data:
+        raise ValidationError(
+            "the cover image is empty.", details={"novel_id": novel_id}
+        )
+    if len(data) > MAX_COVER_BYTES:
+        raise ValidationError(
+            "cover images must be 5 MB or smaller.",
+            details={"novel_id": novel_id, "max_bytes": MAX_COVER_BYTES},
+        )
+    suffix = sniff_image_type(data)
+    if suffix is None:
+        raise ValidationError(
+            "cover images must be JPEG, PNG, or WebP.",
+            details={
+                "novel_id": novel_id,
+                "allowed": ["image/jpeg", "image/png", "image/webp"],
+            },
+        )
+    updated = store_local_cover(context, novel, data, suffix=suffix)
+    context.events.append(
+        "library_changed",
+        novel_id=novel_id,
+        data={"action": "cover", "origin": "local"},
+    )
+    return _novel_out(
+        context, updated, _capabilities(adapter_factory, updated.source)
+    )
+
+
+@router.delete("/novels/{novel_id}/cover/local", response_model=NovelOut)
+def delete_local_cover(
+    novel_id: str,
+    context: ContextDep,
+    adapter_factory: AdapterFactoryDep,
+) -> NovelOut:
+    """Remove the local override and fall back to the source image."""
+    novel = context.novels.require(novel_id)
+    updated = remove_local_cover(context, novel)
+    context.events.append(
+        "library_changed",
+        novel_id=novel_id,
+        data={
+            "action": "cover",
+            "origin": "source" if updated.cover_path else "fallback",
+        },
+    )
+    return _novel_out(
+        context, updated, _capabilities(adapter_factory, updated.source)
+    )
+
+
+@router.post("/novels/{novel_id}/cover/refresh", response_model=NovelOut)
+def refresh_source_cover(
+    novel_id: str,
+    context: ContextDep,
+    adapter_factory: AdapterFactoryDep,
+) -> NovelOut:
+    """Fetch the source cover now and keep a local override on top."""
+    novel = context.novels.require(novel_id)
+    if not novel.cover_url:
+        raise ValidationError(
+            "this novel has no source cover URL.",
+            details={"novel_id": novel_id, "field": "cover_url"},
+        )
+    fetched = fetch_remote_cover(novel.cover_url)
+    if fetched is None:
+        raise SourceError(
+            "could not download the source cover image.",
+            details={"novel_id": novel_id, "url": novel.cover_url},
+        )
+    data, suffix = fetched
+    updated = store_source_cover(context, novel, data, suffix=suffix)
+    context.events.append(
+        "library_changed",
+        novel_id=novel_id,
+        data={"action": "cover", "origin": "source"},
+    )
+    return _novel_out(
+        context, updated, _capabilities(adapter_factory, updated.source)
+    )
+
+
+@router.put("/novels/{novel_id}/css", response_model=NovelOut)
+def set_css_override(
+    novel_id: str,
+    payload: CssOverrideIn,
+    context: ContextDep,
+    adapter_factory: AdapterFactoryDep,
+) -> NovelOut:
+    """Store an EPUB stylesheet override for this novel."""
+    novel = context.novels.require(novel_id)
+    updated = store_css(context, novel, payload.content)
+    context.events.append(
+        "library_changed",
+        novel_id=novel_id,
+        data={"action": "css"},
+    )
+    return _novel_out(
+        context, updated, _capabilities(adapter_factory, updated.source)
+    )
+
+
+@router.delete("/novels/{novel_id}/css", response_model=NovelOut)
+def delete_css_override(
+    novel_id: str,
+    context: ContextDep,
+    adapter_factory: AdapterFactoryDep,
+) -> NovelOut:
+    """Remove the EPUB stylesheet override and use the bundled stylesheet."""
+    novel = context.novels.require(novel_id)
+    updated = remove_css(context, novel)
+    context.events.append(
+        "library_changed",
+        novel_id=novel_id,
+        data={"action": "css", "reset": True},
+    )
+    return _novel_out(
+        context, updated, _capabilities(adapter_factory, updated.source)
     )
 
 

@@ -9,7 +9,10 @@ import threading
 import time
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 from service.wndownloader_service.config import (
     DATA_DIR_ENV,
@@ -18,17 +21,25 @@ from service.wndownloader_service.config import (
     ServiceConfig,
 )
 from service.wndownloader_service.context import AppContext
+from service.wndownloader_service.core.engine import JobResult
 from service.wndownloader_service.core.events import EventSink, JobEvent
+from service.wndownloader_service.core.types import NovelMetadata
 from service.wndownloader_service.db import Database
 from service.wndownloader_service.main import create_app
 from service.wndownloader_service.models import JobRow
+from service.wndownloader_service.presentation import (
+    store_css,
+    store_local_cover,
+)
 from service.wndownloader_service.repositories import EventRepository
 from service.wndownloader_service.worker import (
     JobExecution,
     JobWorker,
+    ServiceJobExecutor,
 )
 from tests.service.api_helpers import (
     TOKEN,
+    FakeAdapter,
     FakeFactory,
     api_request,
     fixture_metadata,
@@ -244,6 +255,152 @@ class WorkerQueueTests(WorkerTestBase):
         retained = events.events_after(0)
         self.assertEqual([event.id for event in retained], [3, 4, 5])
         self.assertEqual(events.latest_id(), 5)
+
+
+class MetadataRefreshTests(WorkerTestBase):
+    def test_metadata_job_updates_fields_and_fetches_source_cover(self) -> None:
+        novel = self.context.novels.create(
+            source="novelight",
+            source_novel_id="42",
+            source_url="https://novelight.net/novel/42",
+            slug="fixture-novel",
+            title="Old Title",
+            author="Old Author",
+        )
+        metadata = replace(
+            fixture_metadata(),
+            title="Fresh Title",
+            author="Fresh Author",
+            description="Fresh description.",
+            language="fr",
+        )
+        adapter = FakeAdapter(metadata=metadata)
+        fetched: list[str] = []
+
+        def cover_fetcher(url: str) -> tuple[bytes, str] | None:
+            fetched.append(url)
+            return b"\x89PNG\r\n\x1a\nworker-cover", ".png"
+
+        executor = ServiceJobExecutor(
+            self.context,
+            adapter_factory=FakeFactory(adapter),
+            cover_fetcher=cover_fetcher,
+        )
+        worker = JobWorker(self.context, executor=executor)
+        job = self.context.jobs.create("metadata", novel_id=novel.id)
+
+        self.assertTrue(worker.run_once())
+
+        updated = self.context.novels.require(novel.id)
+        self.assertEqual(updated.title, "Fresh Title")
+        self.assertEqual(updated.author, "Fresh Author")
+        self.assertEqual(updated.description, "Fresh description.")
+        self.assertEqual(updated.language, "fr")
+        self.assertIn("cover-source.png", updated.cover_source_path or "")
+        self.assertEqual(updated.cover_path, updated.cover_source_path)
+        self.assertEqual(fetched, [metadata.cover_url])
+        finished = self.context.jobs.require(job.id)
+        self.assertEqual(finished.status, "succeeded")
+        self.assertTrue(finished.result_json and '"cover_saved":true' in finished.result_json)
+
+    def test_metadata_refresh_preserves_a_local_cover_override(self) -> None:
+        novel = self.context.novels.create(
+            source="novelight",
+            source_novel_id="42",
+            source_url="https://novelight.net/novel/42",
+            slug="fixture-novel",
+            title="Fixture Novel",
+        )
+        local = store_local_cover(
+            self.context,
+            novel,
+            b"\xff\xd8\xfflocal-cover",
+            suffix=".jpg",
+        )
+        self.assertIn("cover-local.jpg", local.cover_path or "")
+
+        executor = ServiceJobExecutor(
+            self.context,
+            adapter_factory=FakeFactory(FakeAdapter()),
+            cover_fetcher=lambda url: (
+                b"\x89PNG\r\n\x1a\nsource-cover",
+                ".png",
+            ),
+        )
+        worker = JobWorker(self.context, executor=executor)
+        self.context.jobs.create("metadata", novel_id=novel.id)
+
+        self.assertTrue(worker.run_once())
+
+        updated = self.context.novels.require(novel.id)
+        self.assertIn("cover-source.png", updated.cover_source_path or "")
+        self.assertEqual(updated.cover_path, updated.cover_local_path)
+        self.assertIn("cover-local.jpg", updated.cover_path or "")
+
+
+class RebuildPresentationTests(WorkerTestBase):
+    def test_rebuild_engine_receives_edited_metadata_cover_and_css(self) -> None:
+        novel = self.context.novels.create(
+            source="novelight",
+            source_novel_id="42",
+            source_url="https://novelight.net/novel/42",
+            slug="fixture-novel",
+            title="Old Title",
+            author="Old Author",
+        )
+        updated = self.context.novels.update(
+            novel.id,
+            title="Edited Title",
+            author="Edited Author",
+            epub_filename="Custom Book.epub",
+        )
+        self.assertIsNotNone(updated)
+        assert updated is not None
+        with_cover = store_local_cover(
+            self.context, updated, b"\xff\xd8\xfflocal", suffix=".jpg"
+        )
+        store_css(self.context, with_cover, "body { color: red; }")
+        recorded: dict[str, Any] = {}
+
+        class RecordingEngine:
+            def __init__(self, **kwargs: Any) -> None:
+                recorded.update(kwargs)
+
+            def rebuild(
+                self, metadata: NovelMetadata, *, build: bool = True
+            ) -> JobResult:
+                recorded["metadata"] = metadata
+                recorded["build"] = build
+                return JobResult(
+                    mode="rebuild",
+                    job_id=str(recorded["job_id"]),
+                    metadata=metadata,
+                    status="complete",
+                )
+
+        executor = ServiceJobExecutor(
+            self.context, adapter_factory=FakeFactory(FakeAdapter())
+        )
+        job = self.context.jobs.create("rebuild", novel_id=novel.id)
+        with (
+            patch("service.wndownloader_service.worker.Engine", RecordingEngine),
+            patch.object(
+                ServiceJobExecutor, "_sync_chapters", return_value=None
+            ),
+            patch.object(ServiceJobExecutor, "_store_epub", return_value=None),
+        ):
+            execution = executor.run(
+                job, sink=lambda event: None, cancel=lambda: False
+            )
+
+        self.assertEqual(execution.status, "succeeded")
+        self.assertEqual(recorded["epub_filename"], "Custom Book.epub")
+        self.assertTrue(str(recorded["cover_path"]).endswith("cover-local.jpg"))
+        self.assertTrue(str(recorded["css_file"]).endswith("override.css"))
+        metadata = recorded["metadata"]
+        self.assertEqual(metadata.title, "Edited Title")
+        self.assertEqual(metadata.author, "Edited Author")
+        self.assertTrue(recorded["build"])
 
 
 class JobsApiTests(WorkerTestBase):

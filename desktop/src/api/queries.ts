@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { apiBlob, apiFetch } from "./client";
+import { apiBlob, apiFetch, apiSend } from "./client";
 import type {
   AddNovelRequest,
   Chapter,
@@ -328,6 +328,40 @@ export function rebuildNovel(
 
 export function refreshNovelMetadata(novelId: string): Promise<Job> {
   return apiFetch<Job>(novelPath(novelId, "/metadata"), { method: "POST" });
+}
+
+export function uploadNovelCover(
+  novelId: string,
+  image: Blob,
+): Promise<Novel> {
+  return apiSend<Novel>(novelPath(novelId, "/cover/local"), {
+    method: "PUT",
+    headers: { "Content-Type": image.type || "application/octet-stream" },
+    body: image,
+  });
+}
+
+export function removeNovelCoverOverride(novelId: string): Promise<Novel> {
+  return apiFetch<Novel>(novelPath(novelId, "/cover/local"), {
+    method: "DELETE",
+  });
+}
+
+export function refreshNovelCover(novelId: string): Promise<Novel> {
+  return apiFetch<Novel>(novelPath(novelId, "/cover/refresh"), {
+    method: "POST",
+  });
+}
+
+export function setNovelCss(novelId: string, content: string): Promise<Novel> {
+  return apiFetch<Novel>(novelPath(novelId, "/css"), {
+    method: "PUT",
+    body: { content },
+  });
+}
+
+export function resetNovelCss(novelId: string): Promise<Novel> {
+  return apiFetch<Novel>(novelPath(novelId, "/css"), { method: "DELETE" });
 }
 
 export function cancelJob(jobId: string): Promise<Job> {

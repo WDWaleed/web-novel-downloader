@@ -154,18 +154,65 @@ class AddNovelRequest(ApiModel):
 
 
 class NovelPatch(ApiModel):
-    title: str | None = Field(default=None, min_length=1, max_length=500)
+    title: str | None = Field(default=None, max_length=500)
     author: str | None = Field(default=None, max_length=500)
+    description: str | None = Field(default=None, max_length=20000)
+    language: str | None = Field(default=None, max_length=35)
+    epub_filename: str | None = Field(default=None, max_length=200)
     cover_url: str | None = Field(default=None, max_length=4096)
     auto_update: bool | None = None
     auto_apply_updates: bool | None = None
     check_interval_minutes: int | None = Field(default=None, ge=15, le=525600)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("title cannot be blank.")
+        return cleaned
+
+    @field_validator("author", "description")
+    @classmethod
+    def _clean_text(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @field_validator("language")
+    @classmethod
+    def _clean_language(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", cleaned):
+            raise ValueError(
+                "language must be a BCP 47 tag such as 'en' or 'pt-BR'."
+            )
+        return cleaned
+
+    @field_validator("epub_filename")
+    @classmethod
+    def _clean_epub_filename(cls, value: str | None) -> str | None:
+        return clean_epub_filename(value)
 
     @model_validator(mode="after")
     def _at_least_one_field(self) -> NovelPatch:
         if not self.model_dump(exclude_unset=True):
             raise ValueError("provide at least one field to update.")
         return self
+
+
+class CssOverrideIn(ApiModel):
+    content: str = Field(min_length=1, max_length=1_048_576)
+
+    @field_validator("content")
+    @classmethod
+    def _clean_content(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("the stylesheet cannot be blank.")
+        return value
+
 
 
 class NovelOut(ApiModel):
@@ -180,6 +227,9 @@ class NovelOut(ApiModel):
     language: str
     cover_url: str | None
     cover_path: str | None
+    cover_origin: Literal["local", "source"] | None
+    epub_filename: str | None
+    css_path: str | None
     status: str
     auto_update: bool
     auto_apply_updates: bool
@@ -218,6 +268,9 @@ class NovelOut(ApiModel):
             language=row.language,
             cover_url=row.cover_url,
             cover_path=row.cover_path,
+            cover_origin=_cover_origin(row),
+            epub_filename=row.epub_filename,
+            css_path=row.css_path,
             status=row.status,
             auto_update=row.auto_update,
             auto_apply_updates=row.auto_apply_updates,
@@ -426,6 +479,48 @@ class PathsOut(ApiModel):
 
 class ShutdownOut(ApiModel):
     status: str
+
+
+_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED_WINDOWS_NAMES = {
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+}
+
+
+def clean_epub_filename(value: str | None) -> str | None:
+    """Normalize an EPUB filename, or return None to use the title default."""
+    if value is None:
+        return None
+    cleaned = value.strip().rstrip(" .")
+    if not cleaned:
+        return None
+    if cleaned in {".", ".."} or _INVALID_FILENAME_CHARS.search(cleaned):
+        raise ValueError(
+            "EPUB filename cannot contain path separators or reserved characters."
+        )
+    if not cleaned.casefold().endswith(".epub"):
+        cleaned = f"{cleaned}.epub"
+    if len(cleaned) > 200:
+        raise ValueError("EPUB filename must be 200 characters or fewer.")
+    stem = cleaned[: -len(".epub")].strip()
+    if not stem:
+        raise ValueError("EPUB filename cannot be empty.")
+    if stem.casefold() in {name.casefold() for name in _RESERVED_WINDOWS_NAMES}:
+        raise ValueError("EPUB filename is reserved on Windows.")
+    return cleaned
+
+
+def _cover_origin(row: NovelRow) -> Literal["local", "source"] | None:
+    if row.cover_local_path and row.cover_path == row.cover_local_path:
+        return "local"
+    if row.cover_source_path and row.cover_path == row.cover_source_path:
+        return "source"
+    return None
 
 
 def _loads_object(value: str) -> dict[str, Any]:

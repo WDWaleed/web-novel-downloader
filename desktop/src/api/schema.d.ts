@@ -159,7 +159,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Novel
-         * @description Update display and auto-update settings.
+         * @description Update display, presentation, and auto-update settings.
          */
         patch: operations["patch_novel_api_novels__novel_id__patch"];
         trace?: never;
@@ -219,6 +219,74 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/novels/{novel_id}/cover/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upload Local Cover
+         * @description Store a user-uploaded cover as the highest-priority image.
+         */
+        put: operations["upload_local_cover_api_novels__novel_id__cover_local_put"];
+        post?: never;
+        /**
+         * Delete Local Cover
+         * @description Remove the local override and fall back to the source image.
+         */
+        delete: operations["delete_local_cover_api_novels__novel_id__cover_local_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/novels/{novel_id}/cover/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Source Cover
+         * @description Fetch the source cover now and keep a local override on top.
+         */
+        post: operations["refresh_source_cover_api_novels__novel_id__cover_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/novels/{novel_id}/css": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Css Override
+         * @description Store an EPUB stylesheet override for this novel.
+         */
+        put: operations["set_css_override_api_novels__novel_id__css_put"];
+        post?: never;
+        /**
+         * Delete Css Override
+         * @description Remove the EPUB stylesheet override and use the bundled stylesheet.
+         */
+        delete: operations["delete_css_override_api_novels__novel_id__css_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -500,6 +568,11 @@ export interface components {
             /** Volume */
             volume: number;
         };
+        /** CssOverrideIn */
+        CssOverrideIn: {
+            /** Content */
+            content: string;
+        };
         /** DeleteNovelOut */
         DeleteNovelOut: {
             /** Deleted */
@@ -725,14 +798,20 @@ export interface components {
             counts: {
                 [key: string]: number;
             };
+            /** Cover Origin */
+            cover_origin: ("local" | "source") | null;
             /** Cover Path */
             cover_path: string | null;
             /** Cover Url */
             cover_url: string | null;
             /** Created At */
             created_at: string;
+            /** Css Path */
+            css_path: string | null;
             /** Description */
             description: string;
+            /** Epub Filename */
+            epub_filename: string | null;
             /** Epub Path */
             epub_path: string | null;
             /** Epub Updated At */
@@ -784,6 +863,12 @@ export interface components {
             check_interval_minutes?: number | null;
             /** Cover Url */
             cover_url?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Epub Filename */
+            epub_filename?: string | null;
+            /** Language */
+            language?: string | null;
             /** Title */
             title?: string | null;
         };
@@ -1285,6 +1370,165 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_local_cover_api_novels__novel_id__cover_local_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                novel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NovelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_local_cover_api_novels__novel_id__cover_local_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                novel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NovelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_source_cover_api_novels__novel_id__cover_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                novel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NovelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_css_override_api_novels__novel_id__css_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                novel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CssOverrideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NovelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_css_override_api_novels__novel_id__css_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                novel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NovelOut"];
                 };
             };
             /** @description Validation Error */

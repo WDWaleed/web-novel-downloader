@@ -5,7 +5,10 @@ import { getNovelCover, queryKeys } from "../api/queries";
 import type { Novel } from "../api/types";
 import { titleInitials } from "../lib/format";
 
-type CoverNovel = Pick<Novel, "id" | "title" | "source" | "cover_path">;
+type CoverNovel = Pick<
+  Novel,
+  "id" | "title" | "source" | "cover_path" | "updated_at"
+>;
 
 /**
  * Show the locally stored cover when one exists. The image is fetched through
@@ -21,7 +24,10 @@ export function NovelCover({
   className?: string;
 }) {
   const cover = useQuery({
-    queryKey: queryKeys.cover(novel.id, novel.cover_path),
+    queryKey: queryKeys.cover(
+      novel.id,
+      novel.cover_path ? `${novel.cover_path}@${novel.updated_at}` : null,
+    ),
     queryFn: ({ signal }) => getNovelCover(novel.id, signal),
     enabled: Boolean(novel.cover_path),
     gcTime: Infinity,

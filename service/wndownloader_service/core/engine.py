@@ -148,6 +148,7 @@ class Engine:
         epub_builder: EpubBuilder = build_epub,
         css_file: str | Path | None = None,
         cover_path: str | None = None,
+        epub_filename: str | None = None,
         delay: float | None = None,
         jitter: float | None = None,
         fast_mode: bool = False,
@@ -170,6 +171,7 @@ class Engine:
             str(resolve_style_path()) if css_file is None else str(css_file)
         )
         self.cover_path = cover_path
+        self.epub_filename = epub_filename
         self._delay = delay
         self._jitter = jitter
         self._fast_mode = fast_mode
@@ -810,6 +812,10 @@ class Engine:
     # ------------------------------------------------------------------
 
     def _epub_filename(self, metadata: NovelMetadata) -> str:
+        if self.epub_filename:
+            name = Path(self.epub_filename).name.strip()
+            if name and name.casefold() != ".epub":
+                return name if name.casefold().endswith(".epub") else f"{name}.epub"
         return f"{slugify(metadata.title or metadata.slug) or 'novel'}.epub"
 
     def _existing_epub(self, metadata: NovelMetadata) -> str | None:

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from service.wndownloader_service.api.previews import PreviewStore
 from service.wndownloader_service.config import (
@@ -17,6 +18,10 @@ from service.wndownloader_service.config import (
     ServiceConfig,
 )
 from service.wndownloader_service.main import create_app
+from service.wndownloader_service.presentation import (
+    MAX_COVER_BYTES,
+    store_source_cover,
+)
 from tests.service.api_helpers import (
     TOKEN,
     FakeAdapter,
@@ -498,6 +503,226 @@ class NovelMutationTests(LibraryApiTestBase):
         self.assertEqual(len(rows), 5)
 
 
+class PresentationSettingsTests(LibraryApiTestBase):
+    """Metadata, cover precedence, and EPUB presentation overrides."""
+
+    JPEG = b"\xff\xd8\xff\xe0fixture-local-jpeg"
+    PNG = b"\x89PNG\r\n\x1a\nfixture-source-png"
+
+    def test_patch_metadata_and_epub_filename(self) -> None:
+        novel = self.add_novel()
+
+        patched = api_request(
+            self.app,
+            "PATCH",
+            f"/api/novels/{novel['id']}",
+            json={
+                "description": "  A corrected description.  ",
+                "language": "pt-BR",
+                "epub_filename": "  Corrected Book  ",
+                "auto_update": False,
+                "auto_apply_updates": True,
+                "check_interval_minutes": 720,
+            },
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        body = patched.json()
+        self.assertEqual(body["description"], "A corrected description.")
+        self.assertEqual(body["language"], "pt-BR")
+        self.assertEqual(body["epub_filename"], "Corrected Book.epub")
+        self.assertFalse(body["auto_update"])
+        self.assertTrue(body["auto_apply_updates"])
+        self.assertEqual(body["check_interval_minutes"], 720)
+
+        reset = api_request(
+            self.app,
+            "PATCH",
+            f"/api/novels/{novel['id']}",
+            json={"epub_filename": "", "author": None},
+        )
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertIsNone(reset.json()["epub_filename"])
+        self.assertEqual(reset.json()["author"], "")
+
+        invalid = api_request(
+            self.app,
+            "PATCH",
+            f"/api/novels/{novel['id']}",
+            json={"epub_filename": "bad/name.epub"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid.json()["code"], "validation_error")
+
+        blank = api_request(
+            self.app,
+            "PATCH",
+            f"/api/novels/{novel['id']}",
+            json={"title": "   "},
+        )
+        self.assertEqual(blank.status_code, 422)
+
+    def test_cover_precedence_and_local_override_removal(self) -> None:
+        novel = self.add_novel()
+        row = self.context.novels.require(novel["id"])
+
+        sourced = store_source_cover(
+            self.context, row, self.PNG, suffix=".png"
+        )
+        self.assertEqual(sourced.cover_path, sourced.cover_source_path)
+        detail = api_request(
+            self.app, "GET", f"/api/novels/{novel['id']}"
+        ).json()
+        self.assertEqual(detail["cover_origin"], "source")
+        self.assertEqual(
+            api_request(
+                self.app, "GET", f"/api/novels/{novel['id']}/cover"
+            ).content,
+            self.PNG,
+        )
+
+        uploaded = api_request(
+            self.app,
+            "PUT",
+            f"/api/novels/{novel['id']}/cover/local",
+            content=self.JPEG,
+            headers={"Content-Type": "image/jpeg"},
+        )
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        self.assertEqual(uploaded.json()["cover_origin"], "local")
+        self.assertIn("cover-local.jpg", uploaded.json()["cover_path"])
+        self.assertEqual(
+            api_request(
+                self.app, "GET", f"/api/novels/{novel['id']}/cover"
+            ).content,
+            self.JPEG,
+        )
+
+        refreshed = self.context.novels.require(novel["id"])
+        store_source_cover(
+            self.context, refreshed, self.PNG + b"-two", suffix=".png"
+        )
+        kept = api_request(
+            self.app, "GET", f"/api/novels/{novel['id']}"
+        ).json()
+        self.assertEqual(kept["cover_origin"], "local")
+        self.assertIn("cover-local.jpg", kept["cover_path"])
+
+        removed = api_request(
+            self.app,
+            "DELETE",
+            f"/api/novels/{novel['id']}/cover/local",
+        )
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json()["cover_origin"], "source")
+        self.assertIn("cover-source.png", removed.json()["cover_path"])
+        self.assertEqual(
+            api_request(
+                self.app, "GET", f"/api/novels/{novel['id']}/cover"
+            ).content,
+            self.PNG + b"-two",
+        )
+
+        invalid = api_request(
+            self.app,
+            "PUT",
+            f"/api/novels/{novel['id']}/cover/local",
+            content=b"not an image",
+            headers={"Content-Type": "image/jpeg"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+        too_large = api_request(
+            self.app,
+            "PUT",
+            f"/api/novels/{novel['id']}/cover/local",
+            content=b"\xff\xd8\xff" + b"x" * MAX_COVER_BYTES,
+            headers={"Content-Type": "image/jpeg"},
+        )
+        self.assertEqual(too_large.status_code, 422)
+
+        fallback = api_request(
+            self.app,
+            "DELETE",
+            f"/api/novels/{novel['id']}/cover/local",
+        )
+        self.assertEqual(fallback.status_code, 200)
+        self.assertEqual(fallback.json()["cover_origin"], "source")
+
+        bare = self.add_novel(source_novel_id="77", title="Bare Cover")
+        bare_removed = api_request(
+            self.app,
+            "DELETE",
+            f"/api/novels/{bare['id']}/cover/local",
+        )
+        self.assertEqual(bare_removed.status_code, 200)
+        self.assertIsNone(bare_removed.json()["cover_path"])
+        self.assertIsNone(bare_removed.json()["cover_origin"])
+
+    def test_cover_refresh_from_source(self) -> None:
+        novel = self.add_novel()
+        with patch(
+            "service.wndownloader_service.api.library.fetch_remote_cover",
+            return_value=(self.PNG, ".png"),
+        ):
+            response = api_request(
+                self.app,
+                "POST",
+                f"/api/novels/{novel['id']}/cover/refresh",
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["cover_origin"], "source")
+        self.assertIn("cover-source.png", response.json()["cover_path"])
+
+        with patch(
+            "service.wndownloader_service.api.library.fetch_remote_cover",
+            return_value=None,
+        ):
+            failed = api_request(
+                self.app,
+                "POST",
+                f"/api/novels/{novel['id']}/cover/refresh",
+            )
+        self.assertEqual(failed.status_code, 502)
+        self.assertEqual(failed.json()["code"], "source_error")
+
+        self.context.novels.update(novel["id"], cover_url=None)
+        missing = api_request(
+            self.app,
+            "POST",
+            f"/api/novels/{novel['id']}/cover/refresh",
+        )
+        self.assertEqual(missing.status_code, 422)
+
+    def test_css_override_round_trip(self) -> None:
+        novel = self.add_novel()
+
+        saved = api_request(
+            self.app,
+            "PUT",
+            f"/api/novels/{novel['id']}/css",
+            json={"content": "body { font-family: serif; }"},
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        css_path = saved.json()["css_path"]
+        self.assertIn("styles/override.css", css_path)
+        self.assertTrue(self.context.files.resolve(css_path).is_file())
+
+        blank = api_request(
+            self.app,
+            "PUT",
+            f"/api/novels/{novel['id']}/css",
+            json={"content": "   "},
+        )
+        self.assertEqual(blank.status_code, 422)
+
+        reset = api_request(
+            self.app, "DELETE", f"/api/novels/{novel['id']}/css"
+        )
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertIsNone(reset.json()["css_path"])
+        self.assertFalse(self.context.files.resolve(css_path).exists())
+
+
 class StreamingTests(LibraryApiTestBase):
     def _attach_epub(self, novel_id: str, data: bytes) -> str:
         relative = f"novels/{novel_id}/novel.epub"
@@ -643,6 +868,9 @@ class OpenApiTests(LibraryApiTestBase):
             "/api/novels/{novel_id}/metadata": {"post"},
             "/api/novels/{novel_id}/epub": {"get"},
             "/api/novels/{novel_id}/cover": {"get"},
+            "/api/novels/{novel_id}/cover/local": {"put", "delete"},
+            "/api/novels/{novel_id}/cover/refresh": {"post"},
+            "/api/novels/{novel_id}/css": {"put", "delete"},
             "/api/jobs": {"get"},
             "/api/jobs/{job_id}": {"get"},
             "/api/jobs/{job_id}/cancel": {"post"},
