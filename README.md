@@ -171,12 +171,26 @@ WNDownloader will:
 | `--cover`          |                                | Auto          | Custom path to book cover image (defaults to auto-downloading official cover)  |
 | `--css`            |                                | `styles.css`  | Path to custom CSS stylesheet for EPUB e-reader styling                        |
 | `--force`          |                                | `False`       | Force re-download of chapters and cover even if cached on disk                 |
-| `--build-only`     |                                | `False`       | Skip downloading and compile EPUB directly from existing saved chapter files   |
+| `--build-only`     |                                | `False`       | Skip downloading and compile the saved library EPUB (uses `manifest.json` metadata) |
+| `--epub-scope`     |                                | `selected`    | EPUB contents: `selected` chapters from this run or the whole saved `library` (build-only defaults to `library`) |
 | `--no-epub`        |                                | `False`       | Download and save HTML chapters without compiling into an EPUB                 |
 | `--list-only`      |                                | `False`       | Display the chapter index table and exit (Novelight and Royal Road)            |
 | `--verbose`        | `-v`                           | `False`       | Enable verbose debug logging output                                            |
 
 Royal Road resolves its own pacing defaults: `1.5s` delay / `0.5s` jitter normally, or `0.1s` / `0.05s` with `--fast`. Explicit `--delay`/`--jitter` values always win.
+
+#### Workflow capability matrix
+
+| Capability        | Novelight | Fenrir Realm | Royal Road |
+| ----------------- | --------- | ------------ | ---------- |
+| `--build-only`    | Yes       | Yes          | Yes        |
+| `--list-only`     | Yes       | No (use `--info`) | Yes   |
+| `--volumes`       | Yes       | No           | No         |
+| `--include-locked`| Yes       | No           | No         |
+| `--start-chapter` | Yes       | Yes          | Yes        |
+| `--max-chapters`  | Yes       | Yes          | Yes        |
+
+Unsupported combinations fail before any network or browser work. `--build-only` performs no metadata, cover, or chapter fetches: it reads `manifest.json` or requires explicit `--title`/`--author` (and `--cover`, if the EPUB should embed one). Normal runs compile only the chapters selected by that run; pass `--epub-scope library` to compile every saved chapter. Background updates use `library`.
 
 ---
 
@@ -233,10 +247,16 @@ python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-w
 
 #### Rebuild EPUB from Existing Saved Files
 
-Recompile an EPUB at any time without fetching from the web:
+Recompile an EPUB at any time without fetching from the web. Build-only reads `manifest.json` for title/author and compiles the whole saved library:
 
 ```powershell
 python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you" --build-only
+```
+
+If there is no manifest yet, pass `--title` and `--author` explicitly. Normal (non-build-only) runs compile only the chapters selected by that run; add `--epub-scope library` to include every saved chapter:
+
+```powershell
+python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you" --max-chapters 10 --epub-scope library
 ```
 
 #### Provide Custom Metadata & Overrides

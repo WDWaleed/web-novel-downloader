@@ -47,6 +47,15 @@ from parser import (
     parse_novel_info,
 )
 from utils import detect_source, extract_novel_slug, resolve_output_dir, slugify
+from workflow import (
+    detect_explicit_capabilities,
+    find_existing_cover,
+    parse_volume_filter,
+    prepare_library,
+    resolve_epub_scope,
+    select_epub_files,
+    validate_workflow,
+)
 
 # Ensure UTF-8 output on Windows consoles to prevent UnicodeEncodeError
 if sys.platform == "win32":
@@ -445,6 +454,14 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="WNDownloader -> EPUB",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog=(
+            "Workflow capabilities: Novelight supports build-only, list-only, "
+            "volumes, locked/free filters, start, and max. Fenrir Realm supports "
+            "build-only, start, and max (list-only is rejected; use --info). "
+            "Royal Road supports build-only, list-only, start, and max. "
+            "EPUB scope defaults to 'selected' for normal runs, 'library' for "
+            "--build-only, and 'library' for background updates."
+        ),
     )
 
     # Target Novel (Positional URL or --url flag)
@@ -611,6 +628,17 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Skip downloading and compile EPUB from existing saved files",
     )
     parser.add_argument(
+        "--epub-scope",
+        choices=["selected", "library"],
+        default=None,
+        help=(
+            "Chapters to include in the EPUB: 'selected' = only chapters "
+            "selected by this run; 'library' = every saved chapter for the "
+            "novel (default: selected, or library for --build-only and "
+            "background updates)"
+        ),
+    )
+    parser.add_argument(
         "--no-epub",
         action="store_true",
         help="Download and save chapters without generating EPUB",
@@ -645,7 +673,9 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Enable verbose debug logging",
     )
 
+    raw_argv = list(argv) if argv is not None else list(sys.argv[1:])
     args = parser.parse_args(argv)
+    args.explicit_capabilities = detect_explicit_capabilities(raw_argv)
     args.url = args.url or args.positional_url
     args.start = args.start_chapter
     args.chapters = args.max_chapters
@@ -670,6 +700,13 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     else:
         args.delay = delay if delay is not None else config.REQUEST_DELAY
         args.jitter = jitter if jitter is not None else config.REQUEST_JITTER
+
+    try:
+        args.volume_set = parse_volume_filter(args.volumes)
+        validate_workflow(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+
     return args
 
 
@@ -759,6 +796,8 @@ def scrape_novel(args: argparse.Namespace) -> None:
         )
         args.source = detect_source(target_url, default="novelight")
 
+    validate_workflow(args)
+
     # Phase 0: Novel Info fetch mode
     if getattr(args, "fetch_info", False):
         source = getattr(args, "source", None)
@@ -767,6 +806,8 @@ def scrape_novel(args: argparse.Namespace) -> None:
         elif source == "royalroad":
             from royalroad.config import SAMPLE_FICTION_URL
             default_url = SAMPLE_FICTION_URL
+        elif str(getattr(args, "book_id", config.BOOK_ID)) != str(config.BOOK_ID):
+            default_url = f"{config.BASE_URL}/book/{args.book_id}"
         else:
             default_url = config.BOOK_URL
         target_url = (
@@ -796,101 +837,105 @@ def scrape_novel(args: argparse.Namespace) -> None:
         scrape_royalroad(args)
         return
 
-    # If novel URL is specified for downloading, auto-fetch details to resolve IDs
+    selected_files: list[str] = []
     novel_description: Optional[str] = None
-    novel_cover_url: Optional[str] = None
-    novel_url = getattr(args, "url", None) or (
-        config.BOOK_URL
-        if str(args.book_id) == str(config.BOOK_ID)
-        else ""
-    )
-    if getattr(args, "url", None):
-        with console.status("[bold cyan]Fetching novel details from URL...[/bold cyan]", spinner="dots"):
-            info, _ = fetch_novel_details(args.url)
-            if info.url:
-                novel_url = info.url
-            if info.book_id:
-                args.book_id = info.book_id
-            if info.first_chapter_id:
-                args.first_chapter_id = info.first_chapter_id
-            if getattr(args, "title", None) is None and info.title:
-                args.title = info.title
-            if getattr(args, "author", None) is None and info.author:
-                args.author = info.author
-            if info.description:
-                novel_description = info.description
-            if info.cover_url:
-                novel_cover_url = info.cover_url
-
-    # Populate defaults for any metadata still unset
-    if getattr(args, "title", None) is None:
-        args.title = config.BOOK_TITLE
-    if getattr(args, "author", None) is None:
-        args.author = config.BOOK_AUTHOR or "Unknown"
-    if getattr(args, "epub_filename", None) is None:
-        args.epub_filename = f"{slugify(args.title)}.epub"
-
-    slug = extract_novel_slug(
-        url=getattr(args, "url", None),
-        title=getattr(args, "title", None),
-        default_slug=config.BOOK_SLUG if getattr(args, "book_id", None) == config.BOOK_ID else f"book_{args.book_id}",
-    )
-    args.output_dir = resolve_output_dir(getattr(args, "output_dir", None), slug)
-
-    chapters_dir = os.path.join(args.output_dir, "chapters")
-    os.makedirs(chapters_dir, exist_ok=True)
-
-    manifest = ManifestStore(
-        args.output_dir,
-        source="novelight",
-        source_novel_id=str(args.book_id),
-        source_url=novel_url,
-        title=args.title or "",
-        author=args.author or "",
-    )
-
-    # Resolve cover image (Issue 7: automatic cover fetching and embedding)
     cover_image_path: Optional[str] = getattr(args, "cover", None)
-    if not cover_image_path:
-        cover_url = getattr(args, "cover_url", None) or novel_cover_url
-        if cover_url:
-            try:
-                cover_image_path = download_cover_image(
-                    cover_url=cover_url,
-                    dest_dir=args.output_dir,
-                    force=getattr(args, "force", False),
-                )
-            except Exception as exc:
-                logger.warning("Failed downloading cover image: %s", exc)
+    chapters_dir = ""
+    has_volumes = False
+    custom_book_id = str(args.book_id) != str(config.BOOK_ID)
 
-        if not cover_image_path:
-            for cand in ("cover.jpg", "cover.jpeg", "cover.png", "cover.webp"):
-                cand_path = os.path.join(args.output_dir, cand)
-                if os.path.isfile(cand_path) and os.path.getsize(cand_path) > 0:
-                    cover_image_path = cand_path
-                    break
-
-    # Header banner
-    console.print()
-    console.print(
-        Panel.fit(
-            f"[bold cyan]WNDownloader[/bold cyan]\n"
-            f"[dim]Book ID:[/dim] [yellow]{args.book_id}[/yellow]  "
-            f"[dim]|[/dim]  [dim]Free Only:[/dim] [yellow]{args.free_only}[/yellow]  "
-            f"[dim]|[/dim]  [dim]Output:[/dim] [yellow]{args.output_dir}[/yellow]",
-            border_style="cyan",
-            padding=(0, 2),
+    if getattr(args, "build_only", False):
+        prepare_library(
+            args,
+            source="novelight",
+            default_slug=(
+                config.BOOK_SLUG
+                if not custom_book_id
+                else f"book_{args.book_id}"
+            ),
+            default_title=config.BOOK_TITLE if not custom_book_id else "",
+            default_author=config.BOOK_AUTHOR if not custom_book_id else "",
         )
-    )
-    console.print()
-
-    if args.build_only:
-        logger.info("Build-only mode active. Skipping chapter downloads.")
-        # Detect volumes from already-saved chapter files for build-only mode
+        chapters_dir = os.path.join(args.output_dir, "chapters")
         saved_for_check = get_saved_chapter_files(chapters_dir)
+        cover_image_path = getattr(args, "cover", None)
         import re as _re
-        has_volumes = any(_re.search(r"vol_\d+", f, _re.IGNORECASE) for f in saved_for_check)
+
+        has_volumes = any(
+            _re.search(r"vol_\d+", path, _re.IGNORECASE)
+            for path in saved_for_check
+        )
+        logger.info("Build-only mode active. Skipping network fetches.")
+        console.print()
+        console.print(
+            Panel.fit(
+                f"[bold cyan]WNDownloader - Build Only[/bold cyan]\n"
+                f"[dim]Title:[/dim] [yellow]{args.title}[/yellow]  "
+                f"[dim]|[/dim]  [dim]Output:[/dim] [yellow]{args.output_dir}[/yellow]",
+                border_style="cyan",
+                padding=(0, 2),
+            )
+        )
+        console.print()
     else:
+        novel_url = getattr(args, "url", None) or (
+            config.BOOK_URL
+            if not custom_book_id
+            else f"{config.BASE_URL}/book/{args.book_id}"
+        )
+        novel_cover_url: Optional[str] = None
+        if getattr(args, "url", None):
+            with console.status("[bold cyan]Fetching novel details from URL...[/bold cyan]", spinner="dots"):
+                info, _ = fetch_novel_details(args.url)
+                if info.url:
+                    novel_url = info.url
+                if info.book_id:
+                    args.book_id = info.book_id
+                if info.first_chapter_id:
+                    args.first_chapter_id = info.first_chapter_id
+                if getattr(args, "title", None) is None and info.title:
+                    args.title = info.title
+                if getattr(args, "author", None) is None and info.author:
+                    args.author = info.author
+                if info.description:
+                    novel_description = info.description
+                if info.cover_url:
+                    novel_cover_url = info.cover_url
+
+        # Populate defaults for any metadata still unset
+        if getattr(args, "title", None) is None:
+            args.title = config.BOOK_TITLE
+        if getattr(args, "author", None) is None:
+            args.author = config.BOOK_AUTHOR or "Unknown"
+        if getattr(args, "epub_filename", None) is None:
+            args.epub_filename = f"{slugify(args.title)}.epub"
+
+        slug = extract_novel_slug(
+            url=getattr(args, "url", None),
+            title=getattr(args, "title", None),
+            default_slug=(
+                config.BOOK_SLUG
+                if not custom_book_id
+                else f"book_{args.book_id}"
+            ),
+        )
+        args.output_dir = resolve_output_dir(getattr(args, "output_dir", None), slug)
+        chapters_dir = os.path.join(args.output_dir, "chapters")
+
+        # Header banner
+        console.print()
+        console.print(
+            Panel.fit(
+                f"[bold cyan]WNDownloader[/bold cyan]\n"
+                f"[dim]Book ID:[/dim] [yellow]{args.book_id}[/yellow]  "
+                f"[dim]|[/dim]  [dim]Free Only:[/dim] [yellow]{args.free_only}[/yellow]  "
+                f"[dim]|[/dim]  [dim]Output:[/dim] [yellow]{args.output_dir}[/yellow]",
+                border_style="cyan",
+                padding=(0, 2),
+            )
+        )
+        console.print()
+
         # Phase 1: Fetch Index
         with console.status("[bold cyan]Fetching chapter index from Novelight...[/bold cyan]", spinner="dots"):
             all_chapters = fetch_chapter_index(
@@ -906,12 +951,9 @@ def scrape_novel(args: argparse.Namespace) -> None:
         )
         has_volumes = len(distinct_volumes) > 1 and explicit_vol_titles
 
-        # Parse volumes filter if provided
-        volumes_set = None
-        if getattr(args, "volumes", None):
-            volumes_set = {
-                int(v.strip()) for v in args.volumes.split(",") if v.strip().isdigit()
-            }
+        volumes_set = getattr(args, "volume_set", None)
+        if volumes_set is None and getattr(args, "volumes", None):
+            volumes_set = parse_volume_filter(args.volumes)
 
         # Phase 2: Filter chapters
         target_chapters = filter_chapters(
@@ -943,6 +985,33 @@ def scrape_novel(args: argparse.Namespace) -> None:
         if not target_chapters:
             logger.warning("No chapters match the selected criteria.")
             return
+
+        os.makedirs(chapters_dir, exist_ok=True)
+
+        manifest = ManifestStore(
+            args.output_dir,
+            source="novelight",
+            source_novel_id=str(args.book_id),
+            source_url=novel_url,
+            title=args.title or "",
+            author=args.author or "",
+        )
+
+        # Resolve cover image (Issue 7: automatic cover fetching and embedding)
+        if not cover_image_path:
+            cover_url = getattr(args, "cover_url", None) or novel_cover_url
+            if cover_url:
+                try:
+                    cover_image_path = download_cover_image(
+                        cover_url=cover_url,
+                        dest_dir=args.output_dir,
+                        force=getattr(args, "force", False),
+                    )
+                except Exception as exc:
+                    logger.warning("Failed downloading cover image: %s", exc)
+
+            if not cover_image_path:
+                cover_image_path = find_existing_cover(args.output_dir)
 
         # Chapter identity is the source ID; the ordinal is the full index
         # position, not the filtered position, so filter changes cannot shift
@@ -1008,6 +1077,9 @@ def scrape_novel(args: argparse.Namespace) -> None:
                         meta, ordinal, chapters_dir, manifest=manifest
                     ):
                         logger.debug("Chapter %s already exists. Skipping.", meta.display_title)
+                        cached_path = manifest.cached_path(meta.chapter_id)
+                        if cached_path:
+                            selected_files.append(cached_path)
                         rows.append({
                             "ordinal": ordinal,
                             "volume": meta.volume,
@@ -1039,13 +1111,14 @@ def scrape_novel(args: argparse.Namespace) -> None:
                             })
                         else:
                             chapter = parse_chapter(content_html, meta=meta, ordinal=ordinal)
-                            save_chapter_file(
+                            saved_path = save_chapter_file(
                                 chapter,
                                 output_dir=chapters_dir,
                                 lang=args.lang,
                                 use_volumes=has_volumes,
                                 manifest=manifest,
                             )
+                            selected_files.append(saved_path)
                             rows.append({
                                 "ordinal": ordinal,
                                 "volume": meta.volume,
@@ -1087,10 +1160,18 @@ def scrape_novel(args: argparse.Namespace) -> None:
         logger.info("Skipping EPUB creation (--no-epub specified).")
         return
 
-    saved_files = get_saved_chapter_files(chapters_dir)
+    epub_scope = resolve_epub_scope(args)
+    saved_files = select_epub_files(epub_scope, chapters_dir, selected_files)
+    logger.debug(
+        "EPUB scope %s selected %d chapter file(s).",
+        epub_scope,
+        len(saved_files),
+    )
     if not saved_files:
         logger.warning(
-            "No chapter files found in %s. EPUB cannot be created.", chapters_dir
+            "No chapter files found for EPUB scope %r in %s. EPUB cannot be created.",
+            epub_scope,
+            chapters_dir,
         )
         return
 
@@ -1131,7 +1212,11 @@ def scrape_novel(args: argparse.Namespace) -> None:
 def main() -> None:
     args = parse_arguments()
     setup_logging(args.verbose)
-    scrape_novel(args)
+    try:
+        scrape_novel(args)
+    except ValueError as exc:
+        logger.error("%s", exc)
+        raise SystemExit(2) from exc
 
 
 if __name__ == "__main__":

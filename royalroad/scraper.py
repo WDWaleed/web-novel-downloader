@@ -42,7 +42,6 @@ from rich.table import Table
 from epub_builder import (
     build_epub,
     get_chapter_write_path,
-    get_saved_chapter_files,
     save_chapter_file,
 )
 from fetcher import download_cover_image
@@ -67,6 +66,11 @@ from royalroad.parser import (
     parse_royalroad_url,
 )
 from utils import extract_novel_slug, resolve_output_dir, slugify
+from workflow import (
+    prepare_library,
+    resolve_epub_scope,
+    select_epub_files,
+)
 
 console = Console(highlight=False)
 logger = logging.getLogger(__name__)
@@ -221,6 +225,69 @@ def _build_summary_table(rows: list[dict]) -> Table:
     return table
 
 
+def _compile_epub(
+    args: argparse.Namespace,
+    *,
+    chapters_dir: str,
+    selected_files: list[str],
+    lang: str,
+    cover_image_path: Optional[str],
+    description: Optional[str],
+) -> None:
+    """Compile the EPUB for the resolved scope and print the result panel."""
+    if getattr(args, "no_epub", False):
+        logger.info("Skipping EPUB creation (--no-epub specified).")
+        return
+
+    epub_scope = resolve_epub_scope(args)
+    saved_files = select_epub_files(epub_scope, chapters_dir, selected_files)
+    if not saved_files:
+        logger.warning(
+            "No chapter files found for EPUB scope %r in %s. EPUB cannot be created.",
+            epub_scope,
+            chapters_dir,
+        )
+        return
+
+    logger.info(
+        "Found %d saved chapter file(s). Generating EPUB...",
+        len(saved_files),
+    )
+    try:
+        with console.status(
+            "[bold green]Compiling EPUB with Pandoc...[/bold green]",
+            spinner="dots",
+        ):
+            epub_path = build_epub(
+                chapter_files=saved_files,
+                output_dir=args.output_dir,
+                epub_filename=args.epub_filename,
+                book_title=args.title,
+                book_author=args.author,
+                book_language=lang,
+                book_description=description,
+                cover_image=cover_image_path,
+                css_file=getattr(args, "css", None),
+                use_volumes=False,
+            )
+
+        console.print()
+        console.print(
+            Panel(
+                f"[bold green]EPUB created successfully![/bold green]\n\n"
+                f"[dim]Location :[/dim]  [cyan]{epub_path}[/cyan]\n"
+                f"[dim]Chapters :[/dim]  [yellow]{len(saved_files)}[/yellow]",
+                title="[bold green]SUCCESS[/bold green]",
+                border_style="green",
+                padding=(1, 4),
+            )
+        )
+        console.print()
+    except Exception as exc:
+        logger.error("Failed to build EPUB: %s", exc)
+        raise
+
+
 def build_royalroad_info_table(
     info: RoyalRoadNovelInfo,
     chapters: Optional[list[RoyalRoadChapterMeta]] = None,
@@ -328,6 +395,29 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
     defaults come from the fiction page unless the user supplied explicit CLI
     values. Existing non-empty chapter files are skipped unless ``--force``.
     """
+    lang = getattr(args, "lang", "en")
+
+    if getattr(args, "build_only", False):
+        prepare_library(args, source="royalroad", default_slug="royalroad")
+        chapters_dir = os.path.join(args.output_dir, "chapters")
+        logger.info("Build-only mode active. Skipping network fetches.")
+        console.print()
+        console.print(
+            f"[bold cyan]Royal Road - Build Only[/bold cyan] - "
+            f"[italic]{args.title}[/italic]\n"
+            f"[dim]Output:[/dim] [yellow]{args.output_dir}[/yellow]"
+        )
+        console.print()
+        _compile_epub(
+            args,
+            chapters_dir=chapters_dir,
+            selected_files=[],
+            lang=lang,
+            cover_image_path=getattr(args, "cover", None),
+            description=None,
+        )
+        return
+
     url = getattr(args, "url", None)
     if not url:
         raise ValueError(
@@ -408,7 +498,6 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
     )
 
     force = bool(getattr(args, "force", False))
-    lang = getattr(args, "lang", "en")
     delay = getattr(args, "delay", None)
     jitter = getattr(args, "jitter", None)
     fast_mode = bool(getattr(args, "fast", False))
@@ -430,6 +519,7 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
     )
 
     rows: list[dict] = []
+    selected_files: list[str] = []
     interrupted = False
     challenge_detected = False
 
@@ -461,6 +551,9 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                     logger.debug(
                         "Chapter %s already cached. Skipping.", meta.title
                     )
+                    cached_path = manifest.cached_path(meta.chapter_id)
+                    if cached_path:
+                        selected_files.append(cached_path)
                     rows.append({
                         "ordinal": meta.ordinal,
                         "title": meta.title or f"Chapter {meta.ordinal}",
@@ -479,13 +572,14 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                     navigation = parse_royalroad_chapter_navigation(
                         html, meta.chapter_url
                     )
-                    save_chapter_file(
+                    saved_path = save_chapter_file(
                         _to_shared_chapter(chapter, navigation),
                         output_dir=chapters_dir,
                         lang=lang,
                         use_volumes=False,
                         manifest=manifest,
                     )
+                    selected_files.append(saved_path)
                     rows.append({
                         "ordinal": meta.ordinal,
                         "title": chapter.title or meta.title,
@@ -547,10 +641,6 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
     )
 
     # EPUB phase (shared pipeline). M6.1 keeps Royal Road chapters flat.
-    if getattr(args, "no_epub", False):
-        logger.info("Skipping EPUB creation (--no-epub specified).")
-        return
-
     if challenge_detected:
         logger.warning(
             "EPUB creation skipped because the Royal Road run was interrupted "
@@ -558,48 +648,11 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
         )
         return
 
-    saved_files = get_saved_chapter_files(chapters_dir)
-    if not saved_files:
-        logger.warning(
-            "No chapter files found in %s. EPUB cannot be created.",
-            chapters_dir,
-        )
-        return
-
-    logger.info(
-        "Found %d saved chapter file(s). Generating EPUB...",
-        len(saved_files),
+    _compile_epub(
+        args,
+        chapters_dir=chapters_dir,
+        selected_files=selected_files,
+        lang=lang,
+        cover_image_path=getattr(args, "cover", None),
+        description=info.description,
     )
-    try:
-        with console.status(
-            "[bold green]Compiling EPUB with Pandoc...[/bold green]",
-            spinner="dots",
-        ):
-            epub_path = build_epub(
-                chapter_files=saved_files,
-                output_dir=args.output_dir,
-                epub_filename=args.epub_filename,
-                book_title=args.title,
-                book_author=args.author,
-                book_language=lang,
-                book_description=info.description,
-                cover_image=getattr(args, "cover", None),
-                css_file=getattr(args, "css", None),
-                use_volumes=False,
-            )
-
-        console.print()
-        console.print(
-            Panel(
-                f"[bold green]EPUB created successfully![/bold green]\n\n"
-                f"[dim]Location :[/dim]  [cyan]{epub_path}[/cyan]\n"
-                f"[dim]Chapters :[/dim]  [yellow]{len(saved_files)}[/yellow]",
-                title="[bold green]SUCCESS[/bold green]",
-                border_style="green",
-                padding=(1, 4),
-            )
-        )
-        console.print()
-    except Exception as exc:
-        logger.error("Failed to build EPUB: %s", exc)
-        raise
