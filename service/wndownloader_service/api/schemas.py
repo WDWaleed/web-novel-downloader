@@ -1,0 +1,349 @@
+"""Pydantic request/response models for the local desktop API."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from service.wndownloader_service.core.types import (
+    NovelMetadata,
+    SourceCapabilities,
+)
+from service.wndownloader_service.models import ChapterRow, JobRow, NovelRow
+
+NovelStatus = Literal["unknown", "up_to_date", "updates_available", "check_failed"]
+ChapterStateName = Literal[
+    "pending", "queued", "downloading", "complete", "failed", "missing", "removed"
+]
+JobStatusName = Literal[
+    "queued", "running", "succeeded", "partial", "failed", "cancelled"
+]
+
+
+class ApiModel(BaseModel):
+    """Base model that rejects unknown request fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CapabilitiesOut(ApiModel):
+    has_index: bool
+    has_stable_ids: bool
+    supports_diff_update: bool
+    supports_build_only: bool
+    supports_list_only: bool
+    update_note: str | None = None
+
+    @classmethod
+    def from_capabilities(cls, value: SourceCapabilities) -> CapabilitiesOut:
+        return cls(
+            has_index=value.has_index,
+            has_stable_ids=value.has_stable_ids,
+            supports_diff_update=value.supports_diff_update,
+            supports_build_only=value.supports_build_only,
+            supports_list_only=value.supports_list_only,
+            update_note=value.update_note,
+        )
+
+
+class PreviewRequest(ApiModel):
+    url: str = Field(min_length=1, max_length=4096)
+    source: str | None = Field(default=None, max_length=32)
+
+
+class NovelPreviewOut(ApiModel):
+    preview_token: str
+    expires_at: str
+    source: str
+    source_novel_id: str
+    source_url: str
+    title: str
+    author: str
+    description: str
+    cover_url: str | None
+    language: str
+    slug: str
+    chapter_count: int | None
+    capabilities: CapabilitiesOut
+
+    @classmethod
+    def from_metadata(
+        cls,
+        *,
+        token: str,
+        expires_at: str,
+        metadata: NovelMetadata,
+        chapter_count: int | None,
+        capabilities: SourceCapabilities,
+    ) -> NovelPreviewOut:
+        return cls(
+            preview_token=token,
+            expires_at=expires_at,
+            source=metadata.source,
+            source_novel_id=metadata.source_novel_id,
+            source_url=metadata.source_url,
+            title=metadata.title,
+            author=metadata.author,
+            description=metadata.description,
+            cover_url=metadata.cover_url,
+            language=metadata.language,
+            slug=metadata.slug,
+            chapter_count=chapter_count,
+            capabilities=CapabilitiesOut.from_capabilities(capabilities),
+        )
+
+
+class AddNovelRequest(ApiModel):
+    preview_token: str | None = Field(default=None, min_length=1, max_length=128)
+    url: str | None = Field(default=None, min_length=1, max_length=4096)
+    source: str | None = Field(default=None, max_length=32)
+    auto_update: bool = True
+    auto_apply_updates: bool = False
+    check_interval_minutes: int = Field(default=1440, ge=15, le=525600)
+
+    @model_validator(mode="after")
+    def _exactly_one_identity(self) -> AddNovelRequest:
+        if bool(self.preview_token) == bool(self.url):
+            raise ValueError("provide exactly one of preview_token or url.")
+        return self
+
+
+class NovelPatch(ApiModel):
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    author: str | None = Field(default=None, max_length=500)
+    cover_url: str | None = Field(default=None, max_length=4096)
+    auto_update: bool | None = None
+    auto_apply_updates: bool | None = None
+    check_interval_minutes: int | None = Field(default=None, ge=15, le=525600)
+
+    @model_validator(mode="after")
+    def _at_least_one_field(self) -> NovelPatch:
+        if not self.model_dump(exclude_unset=True):
+            raise ValueError("provide at least one field to update.")
+        return self
+
+
+class NovelOut(ApiModel):
+    id: str
+    source: str
+    source_novel_id: str
+    source_url: str
+    slug: str
+    title: str
+    author: str
+    description: str
+    language: str
+    cover_url: str | None
+    cover_path: str | None
+    status: str
+    auto_update: bool
+    auto_apply_updates: bool
+    check_interval_minutes: int
+    last_checked_at: str | None
+    next_check_at: str | None
+    last_update_result: dict[str, Any] | None
+    epub_path: str | None
+    epub_updated_at: str | None
+    export_mode: str
+    export_formats: str
+    metadata: dict[str, Any]
+    chapter_count: int
+    counts: dict[str, int]
+    created_at: str
+    updated_at: str
+    capabilities: CapabilitiesOut | None = None
+
+    @classmethod
+    def from_row(
+        cls,
+        row: NovelRow,
+        counts: dict[str, int],
+        *,
+        capabilities: SourceCapabilities | None = None,
+    ) -> NovelOut:
+        return cls(
+            id=row.id,
+            source=row.source,
+            source_novel_id=row.source_novel_id,
+            source_url=row.source_url,
+            slug=row.slug,
+            title=row.title,
+            author=row.author,
+            description=row.description,
+            language=row.language,
+            cover_url=row.cover_url,
+            cover_path=row.cover_path,
+            status=row.status,
+            auto_update=row.auto_update,
+            auto_apply_updates=row.auto_apply_updates,
+            check_interval_minutes=row.check_interval_minutes,
+            last_checked_at=row.last_checked_at,
+            next_check_at=row.next_check_at,
+            last_update_result=_loads_optional(row.last_update_result_json),
+            epub_path=row.epub_path,
+            epub_updated_at=row.epub_updated_at,
+            export_mode=row.export_mode,
+            export_formats=row.export_formats,
+            metadata=_loads_object(row.metadata_json),
+            chapter_count=sum(counts.values()),
+            counts=counts,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            capabilities=(
+                CapabilitiesOut.from_capabilities(capabilities)
+                if capabilities is not None
+                else None
+            ),
+        )
+
+
+class LibraryOut(ApiModel):
+    items: list[NovelOut]
+    total: int
+    limit: int
+    offset: int
+    counts: dict[str, int]
+
+
+class ChapterOut(ApiModel):
+    id: int
+    novel_id: str
+    source_chapter_id: str
+    ordinal: int
+    volume: int
+    chapter_number: str
+    title: str
+    source_url: str
+    state: str
+    file_path: str | None
+    content_hash: str | None
+    byte_size: int | None
+    is_locked: bool
+    downloaded_at: str | None
+    error: str | None
+
+    @classmethod
+    def from_row(cls, row: ChapterRow) -> ChapterOut:
+        return cls(
+            id=row.id,
+            novel_id=row.novel_id,
+            source_chapter_id=row.source_chapter_id,
+            ordinal=row.ordinal,
+            volume=row.volume,
+            chapter_number=row.chapter_number,
+            title=row.title,
+            source_url=row.source_url,
+            state=row.state,
+            file_path=row.file_path,
+            content_hash=row.content_hash,
+            byte_size=row.byte_size,
+            is_locked=row.is_locked,
+            downloaded_at=row.downloaded_at,
+            error=row.error,
+        )
+
+
+class ChapterListOut(ApiModel):
+    items: list[ChapterOut]
+    total: int
+    limit: int
+    offset: int
+    counts: dict[str, int]
+
+
+class DownloadRequest(ApiModel):
+    start: int = Field(default=1, ge=1)
+    max_chapters: int | None = Field(default=None, ge=1)
+    volumes: list[int] | None = None
+    include_locked: bool = False
+    force: bool = False
+    build: bool = True
+
+
+class UpdateRequest(ApiModel):
+    build: bool = True
+
+
+class RebuildRequest(ApiModel):
+    build: bool = True
+
+
+class JobOut(ApiModel):
+    id: str
+    novel_id: str | None
+    type: str
+    status: str
+    priority: int
+    progress: float
+    total: int
+    completed: int
+    message: str | None
+    payload: dict[str, Any]
+    result: dict[str, Any] | None
+    error: dict[str, Any] | None
+    cancel_requested: bool
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+
+    @classmethod
+    def from_row(cls, row: JobRow) -> JobOut:
+        return cls(
+            id=row.id,
+            novel_id=row.novel_id,
+            type=row.type,
+            status=row.status,
+            priority=row.priority,
+            progress=row.progress,
+            total=row.total,
+            completed=row.completed,
+            message=row.message,
+            payload=_loads_object(row.payload_json),
+            result=_loads_optional(row.result_json),
+            error=_loads_optional(row.error_json),
+            cancel_requested=row.cancel_requested,
+            created_at=row.created_at,
+            started_at=row.started_at,
+            finished_at=row.finished_at,
+        )
+
+
+class DeleteNovelOut(ApiModel):
+    deleted: bool
+    novel_id: str
+    files_deleted: bool
+
+
+class PathsOut(ApiModel):
+    data_dir: str
+    library_root: str
+    database_path: str
+    log_dir: str
+    styles_path: str
+    resources_dir: str
+    novels_root: str
+
+
+class ShutdownOut(ApiModel):
+    status: str
+
+
+def _loads_object(value: str) -> dict[str, Any]:
+    parsed = _loads(value)
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _loads_optional(value: str | None) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    parsed = _loads(value)
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _loads(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None

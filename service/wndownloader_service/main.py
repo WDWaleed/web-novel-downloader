@@ -13,11 +13,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from service.wndownloader_service.api import library, system
+from service.wndownloader_service.api.deps import AdapterFactory
 from service.wndownloader_service.api.errors import register_error_handlers
 from service.wndownloader_service.api.middleware import RequestContextMiddleware
+from service.wndownloader_service.api.previews import PreviewStore
 from service.wndownloader_service.config import ServiceConfig
 from service.wndownloader_service.context import AppContext
 from service.wndownloader_service.db import Database
+from service.wndownloader_service.sources import create_adapter
 
 CORS_METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type", "X-Request-ID", "Range"]
@@ -30,6 +34,8 @@ def create_app(
     database: Database | None = None,
     token: str | None = None,
     start_background: bool = True,
+    adapter_factory: AdapterFactory = create_adapter,
+    previews: PreviewStore | None = None,
 ) -> FastAPI:
     """Create the app without downloading, opening a browser, or blocking."""
     settings = config or ServiceConfig.from_env()
@@ -60,6 +66,8 @@ def create_app(
     app.state.shutdown_event = threading.Event()
     app.state.started = False
     app.state.stopping = False
+    app.state.previews = previews if previews is not None else PreviewStore()
+    app.state.adapter_factory = adapter_factory
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
@@ -71,6 +79,8 @@ def create_app(
         expose_headers=CORS_EXPOSE,
     )
     register_error_handlers(app)
+    app.include_router(library.router)
+    app.include_router(system.router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

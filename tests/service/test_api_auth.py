@@ -107,8 +107,9 @@ class AuthenticationTests(ApiTestBase):
 
         response = request(app, "GET", "/api/library", token=TOKEN)
 
-        self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.json()["code"], "not_found")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total"], 0)
+        self.assertEqual(response.json()["items"], [])
 
     def test_no_configured_token_rejects_every_non_health_route(self) -> None:
         app = create_app(self.config(token=None))

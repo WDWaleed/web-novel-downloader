@@ -1,0 +1,36 @@
+"""FastAPI dependencies that resolve the service context and adapters."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import Depends, Request
+
+from service.wndownloader_service.api.previews import PreviewStore
+from service.wndownloader_service.context import AppContext
+from service.wndownloader_service.core.protocol import SourceAdapter
+
+AdapterFactory = Callable[[str], SourceAdapter]
+
+
+def get_context(request: Request) -> AppContext:
+    """Return the initialized service context for one request."""
+    context: AppContext = request.app.state.context
+    context.initialize()
+    return context
+
+
+def get_previews(request: Request) -> PreviewStore:
+    previews: PreviewStore = request.app.state.previews
+    return previews
+
+
+def get_adapter_factory(request: Request) -> AdapterFactory:
+    factory: AdapterFactory = request.app.state.adapter_factory
+    return factory
+
+
+ContextDep = Annotated[AppContext, Depends(get_context)]
+PreviewsDep = Annotated[PreviewStore, Depends(get_previews)]
+AdapterFactoryDep = Annotated[AdapterFactory, Depends(get_adapter_factory)]
