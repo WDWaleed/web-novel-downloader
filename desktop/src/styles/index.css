@@ -835,6 +835,12 @@ body {
   color: var(--faint);
 }
 
+.badge--accent {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .badge--novelight {
   border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   background: var(--accent-soft);
@@ -1337,6 +1343,433 @@ body {
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 1.25rem;
+}
+
+/* Novel detail ----------------------------------------------------------- */
+
+.novel-detail-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.novel-detail-hero {
+  display: grid;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  gap: 1.4rem;
+  align-items: start;
+}
+
+.novel-detail-cover {
+  width: 10.5rem;
+  aspect-ratio: 5 / 7;
+  overflow: hidden;
+  border-radius: 0.8rem;
+}
+
+.novel-detail-main {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.detail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.detail-back:hover {
+  color: var(--accent);
+}
+
+.detail-back svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
+.novel-detail-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.45rem;
+}
+
+.novel-detail-title {
+  margin: 0;
+  font-family: var(--app-font-display);
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.novel-detail-author {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.novel-detail-description {
+  max-width: 60rem;
+  margin: 0.3rem 0 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+.novel-detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.4rem;
+  margin: 0.25rem 0 0;
+}
+
+.novel-detail-facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.novel-detail-facts dt {
+  color: var(--faint);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.novel-detail-facts dd {
+  max-width: 20rem;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.76rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.detail-source-link:hover {
+  text-decoration: underline;
+}
+
+.detail-source-link svg {
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
+.novel-detail-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+}
+
+.novel-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.detail-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface-raised);
+}
+
+.detail-notice p {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.detail-notice a {
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.detail-notice a:hover {
+  text-decoration: underline;
+}
+
+.detail-notice--success {
+  border-color: color-mix(in srgb, var(--success) 32%, var(--border));
+  background: color-mix(in srgb, var(--success) 8%, var(--surface));
+}
+
+.detail-notice--danger {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.detail-state {
+  min-height: 18rem;
+  display: grid;
+  align-content: center;
+}
+
+.detail-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.chapter-panel {
+  display: grid;
+  gap: 0.8rem;
+  padding-bottom: 0.8rem;
+}
+
+.chapter-panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.chapter-panel-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.chapter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chapter-search {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface-raised);
+}
+
+.chapter-search:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.chapter-search svg {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  color: var(--faint);
+}
+
+.chapter-search input {
+  width: 11rem;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.chapter-search input::placeholder {
+  color: var(--faint);
+}
+
+.chapter-filter select {
+  min-height: 2.25rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.chapter-filter select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.chapter-filter-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0 0.15rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.chapter-clear {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.chapter-clear:hover {
+  text-decoration: underline;
+}
+
+.chapter-state {
+  padding: 0.25rem 0;
+}
+
+.chapter-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+}
+
+.chapter-table {
+  min-width: 52rem;
+}
+
+.chapter-table-head {
+  background: var(--surface-raised);
+}
+
+.chapter-row {
+  display: grid;
+  grid-template-columns:
+    3rem 7.5rem minmax(12rem, 1fr) 6.5rem 5.5rem 7rem
+    minmax(7rem, 0.9fr);
+  align-items: center;
+  gap: 0.45rem;
+  height: 44px;
+  padding: 0 0.65rem;
+  border-top: 1px solid var(--border);
+}
+
+.chapter-row--head {
+  height: 2.15rem;
+  border-top: 0;
+  color: var(--faint);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.chapter-table-body {
+  max-height: 34rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.chapter-cell {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter-cell--ordinal {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-cell--number {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-cell--title {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.chapter-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chapter-lock {
+  flex: none;
+  width: 0.8rem;
+  height: 0.8rem;
+  color: var(--warning);
+}
+
+.chapter-cell--muted {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-cell--error {
+  color: var(--faint);
+}
+
+.chapter-cell--danger {
+  color: var(--danger);
+}
+
+.chapter-skeleton {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  overflow: hidden;
+}
+
+.chapter-row--skeleton {
+  border-top: 1px solid var(--border);
+}
+
+.chapter-row--skeleton:first-child {
+  border-top: 0;
+}
+
+.skeleton-line--wide {
+  width: 80%;
+}
+
+.edit-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+}
+
+.edit-fields {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1rem;
+}
+
+.edit-fields .dialog-actions {
+  margin-top: 0.25rem;
 }
 
 /* Add-novel dialog ------------------------------------------------------- */

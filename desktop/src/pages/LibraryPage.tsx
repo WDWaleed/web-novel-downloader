@@ -33,6 +33,7 @@ import { EmptyState } from "../components/EmptyState";
 import { NovelCover } from "../components/NovelCover";
 import { Skeleton } from "../components/Skeleton";
 import { formatRelativeTime, pluralize } from "../lib/format";
+import { sourceMeta, statusMeta } from "../lib/novel-display";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 
 const VIEW_STORAGE_KEY = "wndownloader.library.view";
@@ -59,22 +60,6 @@ const SORT_OPTIONS: { value: LibrarySort; label: string }[] = [
   { value: "title", label: "Title A–Z" },
   { value: "checked", label: "Last checked" },
 ];
-
-const STATUS_META: Record<
-  LibraryStatus,
-  { label: string; tone: "success" | "warning" | "danger" | "muted" }
-> = {
-  up_to_date: { label: "Up to date", tone: "success" },
-  updates_available: { label: "Updates available", tone: "warning" },
-  check_failed: { label: "Check failed", tone: "danger" },
-  unknown: { label: "Not checked", tone: "muted" },
-};
-
-const SOURCE_META: Record<string, { label: string; tone: string }> = {
-  novelight: { label: "Novelight", tone: "novelight" },
-  fenrirealm: { label: "Fenrir Realm", tone: "fenrirealm" },
-  royalroad: { label: "Royal Road", tone: "royalroad" },
-};
 
 function storedView(): LibraryView {
   try {
@@ -473,11 +458,8 @@ export function LibraryPage() {
 function NovelBody({ novel }: { novel: Novel }) {
   const complete = novel.counts.complete ?? 0;
   const failed = novel.counts.failed ?? 0;
-  const status = STATUS_META[novel.status as LibraryStatus] ?? STATUS_META.unknown;
-  const source = SOURCE_META[novel.source] ?? {
-    label: novel.source,
-    tone: "muted",
-  };
+  const status = statusMeta(novel.status);
+  const source = sourceMeta(novel.source);
 
   return (
     <div className="novel-body">

@@ -1,4 +1,12 @@
-import type { LibraryPage, Novel, NovelPreview } from "../api/types";
+import type {
+  Chapter,
+  ChapterPage,
+  Job,
+  LibraryPage,
+  Novel,
+  NovelPreview,
+  Paths,
+} from "../api/types";
 import type { ServiceStatusInfo, ServiceStatusState } from "../lib/service";
 
 export const SERVICE_ENDPOINT = "http://127.0.0.1:54321";
@@ -108,6 +116,99 @@ export function makeLibrary(
 }
 
 export const EMPTY_LIBRARY = makeLibrary([]);
+
+export const TEST_PATHS: Paths = {
+  data_dir: "C:\\Users\\Test\\AppData\\Local\\WNDownloader",
+  database_path:
+    "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\library.db",
+  library_root: "C:\\Users\\Test\\Documents\\WNDownloader",
+  log_dir: "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\logs",
+  novels_root:
+    "C:\\Users\\Test\\Documents\\WNDownloader\\novels",
+  resources_dir:
+    "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\resources",
+  styles_path:
+    "C:\\Users\\Test\\AppData\\Local\\WNDownloader\\resources\\style.css",
+};
+
+const CHAPTER_STATES = [
+  "pending",
+  "queued",
+  "downloading",
+  "complete",
+  "failed",
+  "missing",
+  "removed",
+] as const;
+
+/** Build a complete API-shaped chapter for detail-page tests. */
+export function makeChapter(overrides: Partial<Chapter> = {}): Chapter {
+  const ordinal = overrides.ordinal ?? 1;
+  const id = overrides.id ?? ordinal;
+  return {
+    id,
+    novel_id: "novel-1",
+    source_chapter_id: `chapter-${id}`,
+    source_url: `https://example.test/novel/1/chapter/${id}`,
+    ordinal,
+    volume: 0,
+    chapter_number: String(ordinal),
+    title: `Chapter ${ordinal}`,
+    state: "complete",
+    is_locked: false,
+    file_path: `novels/novel-1/chapters/${id}.xhtml`,
+    content_hash: null,
+    byte_size: 4096,
+    downloaded_at: "2026-12-10T10:00:00Z",
+    error: null,
+    ...overrides,
+  };
+}
+
+/** Compose a chapter page, deriving state counts unless overridden. */
+export function makeChapterPage(
+  items: Chapter[],
+  overrides: Partial<ChapterPage> = {},
+): ChapterPage {
+  const counts: Record<string, number> = Object.fromEntries(
+    CHAPTER_STATES.map((state) => [state, 0]),
+  );
+  for (const item of items) {
+    counts[item.state] = (counts[item.state] ?? 0) + 1;
+  }
+
+  return {
+    limit: 500,
+    offset: 0,
+    ...overrides,
+    items,
+    total: overrides.total ?? items.length,
+    counts: { ...counts, ...overrides.counts },
+  };
+}
+
+/** Build a complete API-shaped job returned by action endpoints. */
+export function makeJob(overrides: Partial<Job> = {}): Job {
+  return {
+    id: "job-1",
+    type: "check",
+    status: "queued",
+    priority: 0,
+    novel_id: "novel-1",
+    payload: {},
+    progress: 0,
+    completed: 0,
+    total: 0,
+    message: null,
+    error: null,
+    result: null,
+    cancel_requested: false,
+    created_at: "2026-12-16T12:00:00Z",
+    started_at: null,
+    finished_at: null,
+    ...overrides,
+  };
+}
 
 /** Build a complete preview response for add-flow tests. */
 export function makePreview(

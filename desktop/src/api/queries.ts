@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiBlob, apiFetch } from "./client";
 import type {
   AddNovelRequest,
+  Chapter,
   ChapterPage,
   DeleteNovelResult,
   DownloadOptions,
@@ -68,6 +69,8 @@ export const queryKeys = {
     [...queryKeys.novelRoot(novelId), "detail"] as const,
   chaptersRoot: (novelId: string) =>
     [...ROOT, "chapters", novelId] as const,
+  allChapters: (novelId: string) =>
+    [...queryKeys.chaptersRoot(novelId), "all"] as const,
   chapters: (novelId: string, filters: ChapterFilters = {}) =>
     [...queryKeys.chaptersRoot(novelId), filters] as const,
   jobsRoot: [...ROOT, "jobs"] as const,
@@ -157,6 +160,43 @@ export function getChapters(
     ),
     { signal },
   );
+}
+
+/**
+ * Page through the chapter index until every row is present. Detail search and
+ * filters run locally, so one complete snapshot is simpler than mixing server
+ * pages with client-side text matching.
+ */
+export async function getAllChapters(
+  novelId: string,
+  signal?: AbortSignal,
+): Promise<ChapterPage> {
+  const pageSize = 500;
+  let offset = 0;
+  let items: Chapter[] = [];
+  let snapshot: ChapterPage | null = null;
+
+  while (true) {
+    const page = await getChapters(
+      novelId,
+      { limit: pageSize, offset },
+      signal,
+    );
+    snapshot ??= page;
+    items = items.concat(page.items);
+    offset += page.items.length;
+    if (page.items.length === 0 || items.length >= page.total) {
+      break;
+    }
+  }
+
+  return {
+    items,
+    total: snapshot?.total ?? items.length,
+    limit: items.length,
+    offset: 0,
+    counts: snapshot?.counts ?? {},
+  };
 }
 
 export function getJobs(
@@ -341,6 +381,14 @@ export function useChaptersQuery(
     queryKey: queryKeys.chapters(novelId ?? "", filters),
     queryFn: ({ signal }) =>
       getChapters(novelId as string, filters, signal),
+    enabled: Boolean(novelId),
+  });
+}
+
+export function useAllChaptersQuery(novelId: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.allChapters(novelId ?? ""),
+    queryFn: ({ signal }) => getAllChapters(novelId as string, signal),
     enabled: Boolean(novelId),
   });
 }

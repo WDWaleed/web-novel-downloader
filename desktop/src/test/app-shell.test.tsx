@@ -3,7 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { EMPTY_LIBRARY, SERVICE_ENDPOINT } from "./fixtures";
+import {
+  EMPTY_LIBRARY,
+  SERVICE_ENDPOINT,
+  TEST_PATHS,
+  makeChapterPage,
+  makeNovel,
+} from "./fixtures";
 import { server } from "./msw";
 import { renderApp } from "./render-app";
 
@@ -28,7 +34,6 @@ describe("app shell", () => {
   it.each([
     ["/activity", "Activity", "No activity yet"],
     ["/settings", "Settings", "More settings soon"],
-    ["/novels/42", "Novel details", "Chapters and downloads"],
     ["/missing", "Not found", "Page not found"],
   ])("renders %s", (route, title, content) => {
     renderApp({ route });
@@ -37,6 +42,30 @@ describe("app shell", () => {
       screen.getByRole("heading", { level: 1, name: title }),
     ).toBeInTheDocument();
     expect(screen.getByText(content)).toBeInTheDocument();
+  });
+
+  it("renders the novel detail route", async () => {
+    const novel = makeNovel({ id: "42", title: "Route Novel" });
+    server.use(
+      http.get(`${SERVICE_ENDPOINT}/api/novels/42`, () =>
+        HttpResponse.json(novel),
+      ),
+      http.get(`${SERVICE_ENDPOINT}/api/novels/42/chapters`, () =>
+        HttpResponse.json(makeChapterPage([])),
+      ),
+      http.get(`${SERVICE_ENDPOINT}/api/system/paths`, () =>
+        HttpResponse.json(TEST_PATHS),
+      ),
+    );
+
+    renderApp({ route: "/novels/42" });
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Novel details" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Route Novel" }),
+    ).toBeInTheDocument();
   });
 
   it("navigates between primary routes", async () => {
