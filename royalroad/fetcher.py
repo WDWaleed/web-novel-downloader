@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import os
 from typing import Any
 
 import requests
@@ -45,6 +46,12 @@ _session = PersistentBrowserSession(
     ready_selectors=BROWSER_READY_SELECTORS,
     poll_seconds=BROWSER_CHALLENGE_POLL_SECONDS,
 )
+
+
+def set_profile_dir(path: str) -> None:
+    """Point the persistent profile at ``path`` before the first launch."""
+    _session.close()
+    _session.profile_dir = os.path.abspath(path)
 
 
 class RoyalRoadFetchError(RuntimeError):

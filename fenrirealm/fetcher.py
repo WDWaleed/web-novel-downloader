@@ -6,6 +6,7 @@ Uses a persistent browser profile to store verification state and cookies.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from browser import PersistentBrowserSession
@@ -27,6 +28,12 @@ _session = PersistentBrowserSession(
     timeout_ms=BROWSER_TIMEOUT,
     ready_selectors=(SELECTOR_CONTENT,),
 )
+
+
+def set_profile_dir(path: str) -> None:
+    """Point the persistent profile at ``path`` before the first launch."""
+    _session.close()
+    _session.profile_dir = os.path.abspath(path)
 
 
 def _challenge_visible(page: Any) -> bool:

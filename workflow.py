@@ -124,6 +124,41 @@ def validate_workflow(args) -> None:
             "--check-updates/--new-only cannot be combined with --info."
         )
 
+    reset_profile = bool(getattr(args, "reset_profile", False))
+    open_login = bool(getattr(args, "open_login", False))
+    if reset_profile and open_login:
+        raise ValueError(
+            "--reset-profile and --open-login are mutually exclusive."
+        )
+    if reset_profile or open_login:
+        if not source_entry.browser_profile:
+            raise ValueError(
+                f"unsupported_capability: source {source!r} does not use a "
+                "persistent browser profile."
+            )
+        conflicts = [
+            flag
+            for flag, enabled in (
+                ("--build-only", getattr(args, "build_only", False)),
+                ("--list-only", getattr(args, "list_only", False)),
+                ("--check-updates", check_updates),
+                ("--new-only", new_only),
+                ("--info", getattr(args, "fetch_info", False)),
+            )
+            if enabled
+        ]
+        if conflicts:
+            raise ValueError(
+                "--reset-profile/--open-login cannot be combined with "
+                f"{', '.join(conflicts)}; profile commands exit without "
+                "downloading."
+            )
+    if getattr(args, "profile_dir", None) and not source_entry.browser_profile:
+        raise ValueError(
+            f"unsupported_capability: --profile-dir is not supported for "
+            f"source {source!r}; it has no persistent browser profile."
+        )
+
     if getattr(args, "list_only", False) and not capabilities.list_only:
         raise ValueError(
             f"--list-only is not supported for source {source!r}; "

@@ -25,6 +25,7 @@ if sys.platform == "win32":
 
 import config
 from manifest import utc_now
+from profiles import apply_profile_override, print_profile_status, run_profile_command
 from report import write_from_args
 from results import RunReport
 from ui import display_novel_info_flow, setup_logging
@@ -270,6 +271,37 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--profile-dir",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Override the selected source's persistent browser profile "
+            "directory for this run"
+        ),
+    )
+    parser.add_argument(
+        "--reset-profile",
+        action="store_true",
+        help=(
+            "Delete the selected source's browser profile after confirmation, "
+            "then exit"
+        ),
+    )
+    parser.add_argument(
+        "--open-login",
+        action="store_true",
+        help=(
+            "Open the selected source's browser profile, wait for a manual "
+            "challenge/login, then close it"
+        ),
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip the --reset-profile confirmation prompt (non-interactive use)",
+    )
+    parser.add_argument(
         "--rr-fallback",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -357,6 +389,16 @@ def scrape_novel(args: argparse.Namespace) -> None:
 
 def _dispatch(args: argparse.Namespace) -> None:
     """Route a validated namespace to the info flow or a source adapter."""
+    if getattr(args, "reset_profile", False) or getattr(args, "open_login", False):
+        run_profile_command(args)
+        return
+
+    profile_status = apply_profile_override(
+        str(getattr(args, "source", "")), getattr(args, "profile_dir", None)
+    )
+    if profile_status is not None:
+        print_profile_status(profile_status)
+
     # Phase 0: Novel Info fetch mode
     if getattr(args, "fetch_info", False):
         source = getattr(args, "source", None)
