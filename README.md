@@ -198,6 +198,13 @@ WNDownloader will:
 | `--force`          |                                | `False`       | Force re-download of chapters and cover even if cached on disk                 |
 | `--build-only`     |                                | `False`       | Skip downloading and compile the saved library EPUB (uses `manifest.json` metadata) |
 | `--epub-scope`     |                                | `selected`    | EPUB contents: `selected` chapters from this run or the whole saved `library` (build-only defaults to `library`) |
+| `--check-updates`  |                                | `False`       | Compare the manifest with the remote index and report new/removed/reordered chapters without fetching any |
+| `--new-only`       |                                | `False`       | Download only new or incomplete chapters, then rebuild the EPUB from every retained and new chapter |
+| `--report`         |                                | `None`        | Write a machine-readable JSON run report to this path (written even on failure or Ctrl+C) |
+| `--profile-dir`    |                                | Source default | Override the selected source's persistent browser profile directory for this run |
+| `--reset-profile`  |                                | `False`       | Delete the selected source's browser profile after confirmation, then exit |
+| `--open-login`     |                                | `False`       | Open the selected source's browser profile, wait for a manual challenge/login, then close it |
+| `--yes`            |                                | `False`       | Skip the `--reset-profile` confirmation prompt for non-interactive use |
 | `--no-epub`        |                                | `False`       | Download and save HTML chapters without compiling into an EPUB                 |
 | `--list-only`      |                                | `False`       | Display the chapter index table and exit (Novelight and Royal Road)            |
 | `--verbose`        | `-v`                           | `False`       | Enable verbose debug logging output                                            |
@@ -212,12 +219,17 @@ Fenrir Realm and Royal Road resolve their own pacing defaults: `1.5s` delay / `0
 | `--list-only`     | Yes       | No (use `--info`) | Yes   |
 | `--volumes`       | Yes       | No           | No         |
 | `--include-locked`| Yes       | No           | No         |
+| `--check-updates` | Yes       | No           | Yes        |
+| `--new-only`      | Yes       | No           | Yes        |
+| browser profiles  | No        | Yes          | Yes        |
 | `--start-chapter` | Yes       | Yes          | Yes        |
 | `--max-chapters`  | Yes       | Yes          | Yes        |
 
 Unsupported combinations fail before any network or browser work. `--build-only` performs no metadata, cover, or chapter fetches: it reads `manifest.json` or requires explicit `--title`/`--author` (and `--cover`, if the EPUB should embed one). Normal runs compile only the chapters selected by that run; pass `--epub-scope library` to compile every saved chapter. Background updates use `library`.
 
-v1.2.0 also validates resume through `manifest.json`: filter changes, TOC reorders, partial writes, and stale files cannot silently produce a wrong EPUB. `scraper.py` remains the compatibility entry point; `cli.py` is the canonical implementation and `ui.py` owns terminal presentation.
+Fenrir Realm has no stable remote chapter index, so it rejects `--check-updates` and `--new-only` with an `unsupported_capability` error; its manifest identity is the sequential chapter number. Novelight has no browser profile, so it rejects the profile commands. FF-03 (batch queue), FF-04 (per-volume/alternate exports), FF-06 (cover URL override), and FF-07 (raw cache/reparse) remain scheduled for `v2.1+`.
+
+v1.2.0 validates resume through `manifest.json`: filter changes, TOC reorders, partial writes, and stale files cannot silently produce a wrong EPUB. v1.3.0 adds atomic JSON run reports, manifest-based update checks and delta downloads, and source-aware browser profile commands. `scraper.py` remains the compatibility entry point; `cli.py` is the canonical implementation and `ui.py` owns terminal presentation.
 
 ---
 
@@ -286,6 +298,41 @@ If there is no manifest yet, pass `--title` and `--author` explicitly. Normal (n
 python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you" --max-chapters 10 --epub-scope library
 ```
 
+#### Check for Updates and Download Only New Chapters
+
+```powershell
+# Report new, removed, and reordered chapters without fetching any chapter
+python scraper.py "https://www.royalroad.com/fiction/204902/argent-wings" --check-updates
+
+# Download only new or incomplete chapters and rebuild from the whole saved library
+python scraper.py "https://www.royalroad.com/fiction/204902/argent-wings" --new-only
+```
+
+Checks compare stable chapter IDs in `manifest.json` with the remote index and never infer identity from file position. A check makes zero chapter requests. `--new-only` keeps the previous EPUB if a new chapter fails or the run is interrupted. Novelight and Royal Road support both modes; Fenrir Realm rejects them with an `unsupported_capability` error. `--check-updates`/`--new-only` cannot be combined with `--build-only`, `--info`, or `--epub-scope selected`; delta runs rebuild the `library` scope by default.
+
+#### Machine-Readable Run Reports
+
+```powershell
+python scraper.py "https://www.royalroad.com/fiction/204902/argent-wings" --report "runs/argent-wings.json"
+```
+
+Reports use schema version 1 and are written atomically through a temporary file. They include the source, URL, mode, start/finish timestamps, counts, every chapter result, the EPUB path, and the update diff when applicable. Failed runs and Ctrl+C still write a valid report for completed work. Reports never contain Rich markup, secrets, cookies, or response bodies.
+
+#### Manage Browser Profiles
+
+```powershell
+# Print the resolved profile path, open a headed browser, and wait for you
+python scraper.py --source royalroad --profile-dir ".profiles/royalroad" --open-login
+
+# Reset the selected source's profile after confirmation
+python scraper.py --source royalroad --reset-profile
+
+# Non-interactive reset (for scripts)
+python scraper.py --source fenrirealm --reset-profile --yes
+```
+
+Each source has its own profile directory and profiles are never copied between sources. `--open-login` waits for a manual challenge or login, closes cleanly, and leaves the profile reusable for later downloads. `--reset-profile` refuses without confirmation unless `--yes` is passed. Novelight has no persistent browser profile and rejects these flags.
+
 #### Provide Custom Metadata & Overrides
 
 ```powershell
@@ -312,6 +359,9 @@ WNDownloader/
 ├── fetcher.py                # HTTP requests, session management, retry logic, cover downloader
 ├── parser.py                 # Novelight HTML/JSON parser, metadata dataclasses, watermark removal
 ├── epub_builder.py           # Pandoc EPUB3 compiler, defaults generator, adaptive volume handler
+├── report.py                 # Atomic schema-v1 JSON run reports
+├── updates.py                # Stable-ID manifest diffing for update checks
+├── profiles.py               # Source-aware browser profile inspection/reset/login
 ├── workflow.py               # Workflow validation plus shared run/cover/EPUB helpers
 ├── browser.py                # Shared persistent Playwright session
 ├── cli.py                    # Argument parsing, source dispatch, and exit codes
@@ -349,11 +399,14 @@ WNDownloader/
 │   ├── test_manifest.py
 │   ├── test_novel_info.py
 │   ├── test_parser.py
+│   ├── test_profiles.py
+│   ├── test_report.py
 │   ├── test_results.py
 │   ├── test_royalroad_parser.py
 │   ├── test_royalroad_scraper.py
 │   ├── test_scraper.py
 │   ├── test_source_config.py
+│   ├── test_updates.py
 │   ├── test_watermark_batch.py
 │   └── test_workflow.py
 └── output/                   # Default storage root (per-novel isolated subdirectories)
@@ -376,7 +429,7 @@ Run the full automated test suite with Python's built-in `unittest`:
 .venv\Scripts\python.exe -m unittest
 ```
 
-The suite covers Novelight, Fenrir Realm, and Royal Road parsing, fetching, routing, EPUB assembly, challenge classification, fallback behavior, and failure modes. The default suite is offline and deterministic; set `WNDOWNLOADER_LIVE_TESTS=1` to include the live Novelight watermark audit.
+The suite covers Novelight, Fenrir Realm, and Royal Road parsing, fetching, routing, EPUB assembly, challenge classification, fallback behavior, run reports, update checking, and profile commands. The default suite is offline and deterministic; set `WNDOWNLOADER_LIVE_TESTS=1` to include the live Novelight watermark audit.
 
 ---
 

@@ -415,3 +415,38 @@
 - ISS disposition: ISS-01 through ISS-13 are fixed and retain the offline regression coverage recorded in the 2027-01-20 table. ISS-01 and ISS-02 were the only High-severity findings; both have direct M1.1/M1.2 regression tests. No open high-severity audit issue remains. ISS-13 ships in `v1.2.0` because `v1.1.2` was not tagged.
 - Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (337 tests, 2 skipped). The skips are the opt-in live Novelight watermark audit and the live browser smoke. `scripts/release_check.py --tag v1.2.0 --require-at-head` passes after tagging, and the working tree is clean.
 - Deviations: `requirements.txt` and `requirements-dev.txt` were removed rather than kept as generated constraints files; README documents the editable-install and `uv sync` paths. `scalene` moved from the runtime list to the `dev` extra, `scraper.py` was kept as a compatibility shim rather than deleted, and M2.2-M2.6 made no user-facing CLI flag or source behavior changes. The release date uses the planned 2027-01-21 commit date.
+
+## 2027-01-21 - M3 close-out and v1.3.0 release
+
+### FF dispositions
+
+| Feature | Delivery | Evidence |
+| --- | --- | --- |
+| FF-01 update checks | M3.2 `ff16198` | `updates.ChapterDiff` diff over manifest stable IDs; `--check-updates` reports new/removed/reordered/incomplete with zero chapter fetches; `--new-only` downloads only new or incomplete chapters and rebuilds the library EPUB; `tests/test_updates.py`. |
+| FF-02 machine-readable reports | M3.1 `7cd5b7d` | `report.py` schema v1 and `--report PATH`; atomic temp + `os.replace()`; source, URL, mode, timestamps, counts, chapter rows, EPUB path, optional update diff, and structured error; reports written in `finally`; `tests/test_report.py`. |
+| FF-05 browser profiles | M3.5 `225caa5` | `profiles.py`; `--profile-dir`, `--reset-profile`, `--open-login`, and `--yes`; source-aware paths, reset confirmation, fake-browser open-login/close, and cross-source isolation; `tests/test_profiles.py`. |
+| FF-03 batch queue | Deferred to v2.1+ | Not implemented in v1.3.0. |
+| FF-04 per-volume/alternate exports | Deferred to v2.1+ | Not implemented in v1.3.0. |
+| FF-06 cover URL override | Deferred to v2.1+ | Not implemented in v1.3.0. |
+| FF-07 raw cache/reparse | Deferred to v2.1+ | Not implemented in v1.3.0. |
+
+### Report and update-mode decisions
+
+- The CLI owns report timing: `cli.scrape_novel()` records the start time and writes the report in a `finally` block, so completed work survives failures and `KeyboardInterrupt`; `main()` exits 130 on interruption. `resolve_mode()` reports profile commands before `check_updates`, `new_only`, build-only, list-only, and download modes.
+- Reports stay JSON-only: no Rich markup, secrets, cookies, or response bodies. `finalize_epub()` records the built EPUB path, and delta runs that retain a previous EPUB record that existing path.
+- Diffing compares stable IDs before `manifest.sync_index()`. Comparing after the sync would make reorder detection see the already-updated ordinals and report nothing. Reorder detection uses only the relative order of IDs present on both sides, so additions and removals alone are not reorders.
+- `--new-only` defaults `--epub-scope` to `library`; an explicit `selected` scope is rejected because the rebuilt book must include chapters downloaded by earlier runs. `--check-updates` and `--new-only` reject `--build-only` and `--info`.
+- Fenrir Realm rejects both update modes with `unsupported_capability` at parse time. Its manifest identity is the sequential chapter number, which provides no stable remote ID to diff and could silently treat renumbered chapters as new or removed.
+- On a failed or interrupted `--new-only` run, the adapter skips the EPUB rebuild and retains the previous file; the report records the retained path and the error rows. On a zero-new-chapter delta run, no rebuild occurs and the summary reports the change set.
+
+### Profile-command decisions
+
+- Every profile command resolves exactly one source's directory from `SourceConfig.browser_profile` or `--profile-dir`. The selected source's fetcher session is retargeted with `set_profile_dir()` before launch; the other source's session is untouched, and no cookie or profile file is copied between sources.
+- `--reset-profile` requires interactive confirmation and `--yes` for non-interactive use, and refuses protected paths (filesystem root, home directory, and current working directory). `--open-login` launches a headed persistent browser, waits for Enter, closes in a `finally`, and leaves the profile on disk for reuse.
+- Novelight rejects `--profile-dir`, `--reset-profile`, and `--open-login` with `unsupported_capability` because it has no persistent browser profile. Profile commands are mutually exclusive and cannot be combined with build, list, update, or info modes.
+
+### v1.3.0 release evidence
+
+- Version `1.3.0` in `pyproject.toml` and `uv.lock`; tag `v1.3.0` message: "CLI update check, report, and profile features".
+- Final release evidence: `scripts/quality_gate.py` passes compileall, ruff, mypy, and the full offline suite (**382 tests, 2 skipped, OK**). The skips are the opt-in live Novelight watermark audit and the live browser smoke; the default suite makes no live site or browser requests. `scripts/release_check.py --tag v1.3.0 --require-at-head` passes after tagging, and the working tree is clean.
+- Deviations: update modes are not available on Fenrir Realm (documented above), `--new-only` always rebuilds the library scope rather than the selected scope, and profile commands are CLI-only until the M9 UI consumes the same `profiles.py` helpers. FF-03/04/06/07 remain deferred to v2.1+ as planned. The release date uses the planned 2027-01-21 commit date.

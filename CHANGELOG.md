@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.3.0] - 2027-01-21
+
+v1.3.0 delivers `FF-01`, `FF-02`, and `FF-05`: machine-readable run reports, manifest-based update checks and delta downloads, and source-aware browser profile commands. The existing CLI contract and all three source adapters remain compatible. `FF-03` (batch queue), `FF-04` (per-volume/alternate exports), `FF-06` (cover URL override), and `FF-07` (raw cache/reparse) remain scheduled for `v2.1+`.
+
+### Added
+
+- **M3 — Machine-readable run reports (`7cd5b7d`):** Added `report.py` with schema version 1 and a `--report PATH` option. Reports are written atomically through a temporary sibling and `os.replace()`, and include the resolved source, URL, mode, start/finish timestamps, counts, every chapter result (ID, ordinal, volume, title, status, path, error), the EPUB path, and an optional structured error. Ctrl+C and failed runs still write a valid report for completed work, and reports never contain Rich markup, secrets, cookies, or response bodies. The CLI writes the report in a `finally` block and exits 130 on `KeyboardInterrupt`.
+- **M3 — Update checking and delta downloads (`ff16198`):** Added `updates.py` with a stable-ID `ChapterDiff` (new, removed, reordered, incomplete) and `--check-updates` / `--new-only`. A check compares the manifest with the remote index and reports changes with zero chapter fetches; `--new-only` downloads only new or incomplete chapters and rebuilds the EPUB from all retained and new chapters. Reorder detection compares the relative order of IDs present on both sides, so additions and removals alone are not reported as reorders. Supported on Novelight and Royal Road; Fenrir Realm rejects both modes with an `unsupported_capability` error because its sequential chapter numbers provide no stable remote identity. The diff is written to the report, `--new-only` defaults the EPUB scope to `library`, and a failed or interrupted new chapter keeps the previous EPUB. `--check-updates`/`--new-only` reject `--build-only`, `--info`, and `--epub-scope selected`.
+- **M3 — Source-aware browser profile management (`225caa5`):** Added `profiles.py` with `--profile-dir PATH`, `--reset-profile`, and `--open-login`. Every command resolves and prints exactly one source's profile path and whether it exists; profiles are never copied between sources. Reset requires an explicit confirmation, with `--yes` for non-interactive use, and refuses protected paths. Open-login launches a headed persistent browser, waits for a manual challenge/login, closes cleanly, and leaves a reusable profile. Novelight rejects the profile flags because it has no persistent browser profile. Profile commands exit without downloading and reject download modes.
+
+### Tests
+
+- **M3 — Report, update, and profile regression matrix:** `tests/test_report.py` covers the schema, atomic replacement, validation, failure reports, and interrupted runs; `tests/test_updates.py` covers no change, three additions, reorder, removal, incomplete records, missing/corrupt manifests, zero chapter fetches during a check, exact delta downloads, EPUB rebuilds, previous-EPUB retention, and Fenrir capability rejection; `tests/test_profiles.py` covers source isolation, override targeting, reset refusal/confirmation/`--yes`, protected paths, fake-browser open-login and clean close, and CLI validation. Final offline suite: **382 tests, 2 skipped, OK**. The skips are the opt-in live Novelight watermark audit and the live browser smoke; the default suite makes no live site or browser requests.
+
 ## [v1.2.0] - 2027-01-21
 
 v1.2.0 resolves every confirmed issue and implements every improvement from the 2026-12-02 audit. The CLI contract and all three source adapters remain compatible: `scraper.py` stays the entry point, existing flags keep their behavior, and Novelight source identity is unchanged.
@@ -153,7 +167,8 @@ First stable CLI release with Novelight and Fenrir Realm support. This release e
 - Added parser, fetcher, scraper, EPUB, and watermark test coverage, including a watermark batch audit tool for chapters 11–40 that verified 58 stripped markers with zero residual leaks.
 - Fenrir Realm parser tests run against captured HTML fixtures without a browser; EPUB builder tests cover TOC depth, metadata, cover handling, and deterministic chapter ordering.
 
-[Unreleased]: https://github.com/WDWaleed/web-novel-downloader/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/WDWaleed/web-novel-downloader/compare/v1.3.0...HEAD
+[v1.3.0]: https://github.com/WDWaleed/web-novel-downloader/releases/tag/v1.3.0
 [v1.2.0]: https://github.com/WDWaleed/web-novel-downloader/releases/tag/v1.2.0
 [v1.1.1]: https://github.com/WDWaleed/web-novel-downloader/releases/tag/v1.1.1
 [v1.1.0]: https://github.com/WDWaleed/web-novel-downloader/releases/tag/v1.1.0
