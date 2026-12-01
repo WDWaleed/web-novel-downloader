@@ -1,10 +1,25 @@
 """Tests for Royal Road fetching, challenge classification, and pacing."""
 
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import requests
+
 from royalroad import config
-from royalroad.fetcher import fetch_chapter_page, fetch_fiction_page
+from royalroad.fetcher import (
+    RoyalRoadChallengeError,
+    RoyalRoadFetchError,
+    fetch_chapter_page,
+    fetch_fiction_page,
+    is_royalroad_challenge_page,
+)
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "royalroad"
+
+
+def load_fixture(name: str) -> str:
+    return (FIXTURE_DIR / name).read_text(encoding="utf-8")
 
 
 class TestRoyalRoadFetcherWrappers(unittest.TestCase):
@@ -101,3 +116,98 @@ class TestRoyalRoadFetcherWrappers(unittest.TestCase):
                 with self.subTest(wrapper=wrapper.__name__, url=url):
                     with self.assertRaises(ValueError):
                         wrapper(url)
+
+
+class TestRoyalRoadChallengeDetection(unittest.TestCase):
+    FICTION_URL = "https://www.royalroad.com/fiction/204902/argent-wings"
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+
+    def test_detects_cloudflare_interstitial_fixture(self):
+        challenge_html = load_fixture("challenge_cloudflare.html")
+
+        self.assertTrue(is_royalroad_challenge_page(challenge_html))
+
+    def test_normal_pages_are_not_challenges(self):
+        for fixture_name in (
+            "fiction_argent_wings.html",
+            "chapter_argent_wings.html",
+        ):
+            with self.subTest(fixture=fixture_name):
+                self.assertFalse(
+                    is_royalroad_challenge_page(load_fixture(fixture_name))
+                )
+        self.assertFalse(is_royalroad_challenge_page(""))
+        self.assertFalse(
+            is_royalroad_challenge_page("<html><body>Normal prose.</body></html>")
+        )
+
+    def test_fetch_wrapper_raises_typed_error_for_challenge_html(self):
+        session = MagicMock()
+        with (
+            patch("royalroad.fetcher.get_default_session", return_value=session),
+            patch(
+                "royalroad.fetcher.fetch_page",
+                return_value=load_fixture("challenge_cloudflare.html"),
+            ),
+        ):
+            with self.assertRaises(RoyalRoadChallengeError) as raised:
+                fetch_fiction_page(self.FICTION_URL)
+
+        self.assertIsInstance(raised.exception, RoyalRoadFetchError)
+        self.assertEqual(raised.exception.url, self.FICTION_URL)
+        self.assertIsNone(raised.exception.status_code)
+        self.assertIn("challenge", str(raised.exception))
+
+    def test_fetch_wrapper_classifies_http_403_as_challenge(self):
+        response = requests.Response()
+        response.status_code = 403
+        response.url = self.FICTION_URL
+        response._content = b"<html><body>Forbidden</body></html>"
+        error = requests.exceptions.HTTPError(response=response)
+
+        session = MagicMock()
+        with (
+            patch("royalroad.fetcher.get_default_session", return_value=session),
+            patch("royalroad.fetcher.fetch_page", side_effect=error),
+        ):
+            with self.assertRaises(RoyalRoadChallengeError) as raised:
+                fetch_fiction_page(self.FICTION_URL)
+
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertEqual(raised.exception.url, self.FICTION_URL)
+        self.assertIn("HTTP 403", str(raised.exception))
+
+    def test_fetch_wrapper_classifies_challenge_body_with_other_status(self):
+        response = requests.Response()
+        response.status_code = 503
+        response.url = self.FICTION_URL
+        response._content = load_fixture("challenge_cloudflare.html").encode(
+            "utf-8"
+        )
+        error = requests.exceptions.HTTPError(response=response)
+
+        with (
+            patch("royalroad.fetcher.get_default_session", return_value=MagicMock()),
+            patch("royalroad.fetcher.fetch_page", side_effect=error),
+        ):
+            with self.assertRaises(RoyalRoadChallengeError) as raised:
+                fetch_fiction_page(self.FICTION_URL)
+
+        self.assertEqual(raised.exception.status_code, 503)
+
+    def test_non_challenge_http_error_propagates(self):
+        response = requests.Response()
+        response.status_code = 500
+        response.url = self.FICTION_URL
+        response._content = b"<html><body>Internal Server Error</body></html>"
+        error = requests.exceptions.HTTPError(response=response)
+
+        with (
+            patch("royalroad.fetcher.get_default_session", return_value=MagicMock()),
+            patch("royalroad.fetcher.fetch_page", side_effect=error),
+        ):
+            with self.assertRaises(requests.exceptions.HTTPError):
+                fetch_chapter_page(self.CHAPTER_URL)

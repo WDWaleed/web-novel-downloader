@@ -23,6 +23,22 @@ RETRY_BACKOFF: float = 2.0
 REQUEST_DELAY: float = 1.5
 REQUEST_JITTER: float = 0.5
 
+# Anti-bot/interstitial detection. The live plain-requests 403 is Cloudflare's
+# "Just a moment..." page; these signatures are specific enough to avoid normal
+# fiction/chapter pages. A2/D14 keep the Playwright fallback deferred to M9.
+CHALLENGE_HTTP_STATUSES: tuple[int, ...] = (403,)
+CHALLENGE_HTML_SIGNATURES: tuple[str, ...] = (
+    "cf_chl_opt",
+    "cf-browser-verification",
+    "challenges.cloudflare.com",
+    "<title>just a moment...</title>",
+    "enable javascript and cookies to continue",
+    "checking your browser before accessing",
+    "attention required! | cloudflare",
+    "verify you are human",
+    "pardon our interruption",
+)
+
 # Fiction page selectors (primary + conservative fallbacks).
 SELECTOR_FICTION_TITLE: str = "h1"
 SELECTOR_FICTION_AUTHOR: str = 'h4 a[href^="/profile/"]'
