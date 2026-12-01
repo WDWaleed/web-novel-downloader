@@ -80,3 +80,26 @@
 
 - Decision: Update section 10 of docs/royal_royal_implementation.md in place without committing it.
 - Reason: .gitignore intentionally ignores docs/ as local-only planning material. Force-adding the plan would change repository policy; docs/decisions.md is force-added because the plan explicitly requires committed decisions.
+
+## 2026-12-01 - M1.3 A2 anti-bot fallback decision
+
+### Decision
+
+- Playwright fallback is deferred for the M1-M8 baseline; requests + BeautifulSoup remains the only fetch path.
+- Challenge bypass is a confirmed post-M8 requirement and is tracked as milestone M9 (scope addition).
+- M9 may reuse Playwright (already a project dependency) and the persistent-browser patterns in fenrirealm/fetcher.py.
+
+### Reason
+
+- User confirmed bypass capability is required later, not during the current Royal Road delivery.
+- M4.2 challenge detection and classification is the natural integration point for a fallback.
+- Deferring keeps M1-M8 deterministic and testable without a headed browser or manual challenge interaction.
+
+### Consequences
+
+- If requests receives an anti-bot/interstitial page during M1-M8, Royal Road fetch fails with a typed error (M4.2); there is no silent browser fallback.
+- M9 branch and release mechanics are decided after the v1.1.0 merge at M8 completion.
+
+### A2 acceptance evidence
+
+- Status: resolved by user confirmation (defer; add M9 post-M8).
