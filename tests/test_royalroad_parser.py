@@ -3,6 +3,8 @@
 import unittest
 from pathlib import Path
 
+from bs4 import BeautifulSoup
+
 import royalroad
 from royalroad import config
 from royalroad.parser import (
@@ -591,3 +593,95 @@ class TestRoyalRoadChapterNavigationParsing(unittest.TestCase):
             with self.subTest(url=url):
                 with self.assertRaises(ValueError):
                     parse_royalroad_chapter_navigation("", url)
+
+
+class TestRoyalRoadChapterCleaningInvariants(unittest.TestCase):
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+    META = RoyalRoadChapterMeta(
+        fiction_id="204902",
+        fiction_slug="argent-wings",
+        chapter_id="4350007",
+        chapter_slug="chapter-1-ruin",
+        ordinal=1,
+        title="Chapter 1 - Ruin",
+        chapter_url=CHAPTER_URL,
+        release_text="18 days ago",
+    )
+    CHAPTER_HTML = load_fixture("chapter_argent_wings.html")
+
+    def parse_body(self) -> BeautifulSoup:
+        chapter = parse_royalroad_chapter(self.CHAPTER_HTML, self.META)
+        return BeautifulSoup(chapter.body_html, "html.parser")
+
+    def test_preserves_paragraph_count_and_reading_order(self):
+        soup = self.parse_body()
+        paragraphs = [
+            " ".join(paragraph.get_text().split())
+            for paragraph in soup.find_all("p")
+        ]
+
+        self.assertEqual(len(paragraphs), 7)
+        self.assertEqual(
+            paragraphs[0],
+            "The ruined hall stretched into darkness, its broken arches open "
+            "to the storm.",
+        )
+        self.assertEqual(
+            paragraphs[2],
+            "She had come here for answers, not for another grave, and yet "
+            "the air smelled of old ash.",
+        )
+        self.assertEqual(
+            paragraphs[4],
+            "Do not look back, she told herself. The words felt thinner than "
+            "the shadows around her.",
+        )
+        self.assertEqual(paragraphs[-1], "The door closed behind her with a sound like a held breath.")
+
+    def test_preserves_inline_formatting_and_scene_separator(self):
+        soup = self.parse_body()
+
+        self.assertEqual(
+            " ".join(soup.find("em").get_text().split()),
+            "not for another grave",
+        )
+        self.assertEqual(
+            " ".join(soup.find("strong").get_text().split()),
+            "Do not look back",
+        )
+        self.assertEqual(len(soup.find_all("hr")), 1)
+        self.assertEqual(
+            [tag.name for tag in soup.find_all(["p", "hr"])],
+            ["p", "p", "p", "p", "hr", "p", "p", "p"],
+        )
+
+    def test_removes_non_prose_containers_from_the_chapter_body(self):
+        body_html = parse_royalroad_chapter(
+            self.CHAPTER_HTML, self.META
+        ).body_html
+
+        for junk_text in (
+            "Advertisement",
+            "window.ads",
+            "This portlet block should not survive.",
+            "This author note is inside the body and should not survive.",
+        ):
+            with self.subTest(junk_text=junk_text):
+                self.assertNotIn(junk_text, body_html)
+
+    def test_excludes_content_outside_the_chapter_container(self):
+        body_html = parse_royalroad_chapter(
+            self.CHAPTER_HTML, self.META
+        ).body_html
+
+        for outside_text in (
+            "A note from GhostReaper",
+            "A trailing author note",
+            "Next Chapter",
+            "Fiction Index",
+        ):
+            with self.subTest(outside_text=outside_text):
+                self.assertNotIn(outside_text, body_html)
