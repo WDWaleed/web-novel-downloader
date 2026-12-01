@@ -52,7 +52,7 @@
 
 - Tool usage is personal-use by a single operator.
 - Scraping should remain capable and versatile, including aggressive operation when needed for reliability.
-- No bypass-goal requirement was requested.
+- No bypass-goal requirement was requested. (note from me: the tool should be capable of bypassing challenges intended to fend off bots. Which means bypassing is a requirement, just not currently. It must be planned and added later once this is complete.)
 - Status: resolved by user confirmation.
 
 ### A1 default smoke validation URL - resolved
