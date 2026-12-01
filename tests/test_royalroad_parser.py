@@ -6,8 +6,12 @@ from pathlib import Path
 import royalroad
 from royalroad import config
 from royalroad.parser import (
+    RoyalRoadChapter,
     RoyalRoadChapterMeta,
+    RoyalRoadChapterParseError,
     RoyalRoadNovelInfo,
+    RoyalRoadParseError,
+    parse_royalroad_chapter,
     parse_royalroad_chapter_index,
     parse_royalroad_fiction_info,
     parse_royalroad_url,
@@ -366,4 +370,120 @@ class TestRoyalRoadChapterIndexParsing(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_royalroad_chapter_index(
                 self.TOC_HTML, "https://fenrirealm.com/series/absolute-regression"
+            )
+
+
+class TestRoyalRoadChapterParsing(unittest.TestCase):
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+    META = RoyalRoadChapterMeta(
+        fiction_id="204902",
+        fiction_slug="argent-wings",
+        chapter_id="4350007",
+        chapter_slug="chapter-1-ruin",
+        ordinal=1,
+        title="Chapter 1 - Ruin",
+        chapter_url=CHAPTER_URL,
+        release_text="18 days ago",
+    )
+
+    def test_parses_title_and_chapter_body(self):
+        html = """
+        <html>
+          <body>
+            <h1>Chapter 1 - Ruin</h1>
+            <div class="nav-buttons"><a href="/next">Next Chapter</a></div>
+            <div class="chapter-content">
+              <p>The ruined hall stretched into darkness.</p>
+              <p>She stepped through the broken arch.</p>
+            </div>
+          </body>
+        </html>
+        """
+        chapter = parse_royalroad_chapter(html, self.META)
+
+        self.assertIsInstance(chapter, RoyalRoadChapter)
+        self.assertIs(chapter.meta, self.META)
+        self.assertEqual(chapter.title, "Chapter 1 - Ruin")
+        self.assertIn("<p>The ruined hall stretched into darkness.</p>", chapter.body_html)
+        self.assertIn("<p>She stepped through the broken arch.</p>", chapter.body_html)
+        self.assertNotIn("Next Chapter", chapter.body_html)
+
+    def test_falls_back_to_chapter_inner_content_container(self):
+        html = """
+        <html>
+          <body>
+            <h1>Chapter 1 - Ruin</h1>
+            <div class="chapter-inner"><p>Fallback container prose.</p></div>
+          </body>
+        </html>
+        """
+        chapter = parse_royalroad_chapter(html, self.META)
+
+        self.assertEqual(chapter.body_html, "<p>Fallback container prose.</p>")
+
+    def test_falls_back_to_meta_title_when_h1_is_missing(self):
+        html = '<div class="chapter-content"><p>Body without a heading.</p></div>'
+        chapter = parse_royalroad_chapter(html, self.META)
+
+        self.assertEqual(chapter.title, "Chapter 1 - Ruin")
+
+    def test_falls_back_to_document_metadata_title(self):
+        meta = RoyalRoadChapterMeta(
+            fiction_id="204902",
+            fiction_slug="argent-wings",
+            chapter_id="4350007",
+            chapter_slug="chapter-1-ruin",
+            ordinal=1,
+            title="",
+            chapter_url=self.CHAPTER_URL,
+        )
+        html = """
+        <html>
+          <head><meta property="og:title" content="Chapter 1 - Ruin"></head>
+          <body><div class="chapter-content"><p>Body only.</p></div></body>
+        </html>
+        """
+        chapter = parse_royalroad_chapter(html, meta)
+
+        self.assertEqual(chapter.title, "Chapter 1 - Ruin")
+
+    def test_wraps_non_paragraph_content_as_paragraphs(self):
+        html = """
+        <div class="chapter-content">
+          First line.<br>
+          Second line.
+        </div>
+        """
+        chapter = parse_royalroad_chapter(html, self.META)
+
+        self.assertEqual(
+            chapter.body_html,
+            "<p>First line.</p>\n<p>Second line.</p>",
+        )
+
+    def test_rejects_missing_or_empty_content_with_explicit_error(self):
+        cases = (
+            '<html><body><h1>Chapter 1 - Ruin</h1></body></html>',
+            '<div class="chapter-content"></div>',
+            '<div class="chapter-content"><p>&nbsp;</p></div>',
+            (
+                '<div class="chapter-content">'
+                "<script>window.ads.push(1);</script>"
+                '<div class="advertisment">Advertisement</div>'
+                "</div>"
+            ),
+        )
+        for html in cases:
+            with self.subTest(html=html):
+                with self.assertRaises(RoyalRoadChapterParseError) as raised:
+                    parse_royalroad_chapter(html, self.META)
+                self.assertIsInstance(raised.exception, RoyalRoadParseError)
+
+    def test_requires_royalroad_chapter_meta(self):
+        with self.assertRaises(TypeError):
+            parse_royalroad_chapter(
+                '<div class="chapter-content"><p>Body.</p></div>', None
             )

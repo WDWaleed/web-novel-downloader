@@ -36,8 +36,32 @@ SELECTOR_CHAPTER_ROWS: str = "table tbody tr"
 SELECTOR_CHAPTER_LINK: str = 'a[href*="/chapter/"]'
 SELECTOR_CHAPTER_ROW_URL_FALLBACK: str = "tr[data-url]"
 
-# Chapter page selectors.
+# Chapter page selectors. The primary content container is the live Royal Road
+# layout; the fallbacks cover older/alternate chapter templates.
 SELECTOR_CHAPTER_TITLE: str = "h1"
 SELECTOR_CHAPTER_CONTENT: str = ".chapter-content"
+SELECTOR_CHAPTER_CONTENT_FALLBACKS: tuple[str, ...] = (
+    "div.chapter-inner",
+    "div.chapter-text",
+    "article .chapter-content",
+)
+SELECTOR_CHAPTER_CONTENT_REMOVE: tuple[str, ...] = (
+    "script",
+    "style",
+    "noscript",
+    "iframe",
+    "form",
+    ".advertisment",
+    ".advertisement",
+    ".ad",
+    ".ads",
+    ".ad-banner",
+    ".author-note",
+    ".author-note-portlet",
+    ".portlet",
+    ".nav-buttons",
+    ".chapter-nav",
+)
+SELECTOR_CHAPTER_NAV_LINKS: str = 'a[href*="/chapter/"]'
 SELECTOR_CHAPTER_NEXT_TEXT: str = "Next Chapter"
 SELECTOR_CHAPTER_PREV_TEXT: str = "Previous Chapter"

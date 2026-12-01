@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from html import escape
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
 
@@ -16,8 +17,12 @@ from bs4 import BeautifulSoup
 
 from royalroad.config import (
     BASE_URL,
+    SELECTOR_CHAPTER_CONTENT,
+    SELECTOR_CHAPTER_CONTENT_FALLBACKS,
+    SELECTOR_CHAPTER_CONTENT_REMOVE,
     SELECTOR_CHAPTER_LINK,
     SELECTOR_CHAPTER_ROWS,
+    SELECTOR_CHAPTER_TITLE,
     SELECTOR_FICTION_AUTHOR,
     SELECTOR_FICTION_COVER,
     SELECTOR_FICTION_COVER_FALLBACK,
@@ -33,6 +38,14 @@ _CHAPTER_PATH_RE = re.compile(
     r"/fiction/(?P<fiction_id>\d+)/(?P<fiction_slug>[A-Za-z0-9][A-Za-z0-9_-]*)"
     r"/chapter/(?P<chapter_id>\d+)(?:/(?P<chapter_slug>[A-Za-z0-9][A-Za-z0-9_-]*))?"
 )
+
+
+class RoyalRoadParseError(ValueError):
+    """Base error for Royal Road HTML that cannot be parsed safely."""
+
+
+class RoyalRoadChapterParseError(RoyalRoadParseError):
+    """Raised when a chapter page has no usable title/body content."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +96,15 @@ class RoyalRoadChapterMeta:
     title: str
     chapter_url: str
     release_text: str = ""
+
+
+@dataclass(frozen=True)
+class RoyalRoadChapter:
+    """A parsed Royal Road chapter: TOC identity plus cleaned prose HTML."""
+
+    meta: RoyalRoadChapterMeta
+    title: str
+    body_html: str
 
 
 def parse_royalroad_url(url: str) -> Optional[RoyalRoadUrlRef]:
@@ -139,10 +161,13 @@ def parse_royalroad_url(url: str) -> Optional[RoyalRoadUrlRef]:
 
 
 def _clean_text(node) -> str:
-    """Return collapsed, non-breaking-space-free text for a soup node."""
+    """Return collapsed, non-breaking-space-free text for a soup node or string."""
     if node is None:
         return ""
-    text = node.get_text(" ", strip=True).replace("\xa0", " ")
+    if isinstance(node, str):
+        text = node.replace("\xa0", " ")
+    else:
+        text = node.get_text(" ", strip=True).replace("\xa0", " ")
     return " ".join(text.split())
 
 
@@ -308,3 +333,84 @@ def parse_royalroad_chapter_index(
         )
 
     return chapters
+
+
+def _select_chapter_content(soup: BeautifulSoup):
+    """Return the chapter prose container, trying guarded fallback selectors."""
+    content = soup.select_one(SELECTOR_CHAPTER_CONTENT)
+    if content is not None:
+        return content
+
+    for selector in SELECTOR_CHAPTER_CONTENT_FALLBACKS:
+        content = soup.select_one(selector)
+        if content is not None:
+            return content
+    return None
+
+
+def _clean_chapter_body(content) -> str:
+    """Remove non-prose containers from ``content`` and preserve prose HTML.
+
+    Royal Road paragraphs may carry random presentation classes. The cleaner
+    only removes scripts, ads, author-note/portlet blocks, and empty paragraphs;
+    inline formatting and separators inside the surviving prose are untouched.
+    """
+    for selector in SELECTOR_CHAPTER_CONTENT_REMOVE:
+        for junk in content.select(selector):
+            junk.decompose()
+
+    for paragraph in content.find_all("p"):
+        if not paragraph.get_text(strip=True) and paragraph.find("img") is None:
+            paragraph.decompose()
+
+    if not _clean_text(content):
+        return ""
+
+    if content.find("p") is not None:
+        return content.decode_contents().strip()
+
+    # Fallback for templates that use plain text or non-paragraph blocks.
+    text = content.get_text("\n", strip=True).replace("\xa0", " ")
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    return "\n".join(f"<p>{escape(line)}</p>" for line in lines if line)
+
+
+def parse_royalroad_chapter(
+    html: str, meta: RoyalRoadChapterMeta
+) -> RoyalRoadChapter:
+    """Parse a Royal Road chapter page into a clean prose chapter.
+
+    The chapter title comes from the page ``h1`` (falling back to ``meta.title``
+    and document metadata). The body is taken from ``.chapter-content`` or a
+    guarded fallback container, with non-prose blocks removed.
+
+    Raises:
+        TypeError: If ``meta`` is not a :class:`RoyalRoadChapterMeta`.
+        RoyalRoadChapterParseError: If the chapter content container is missing
+            or contains no usable prose.
+    """
+    if not isinstance(meta, RoyalRoadChapterMeta):
+        raise TypeError("meta must be a RoyalRoadChapterMeta")
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    content = _select_chapter_content(soup)
+    if content is None:
+        chapter_ref = meta.chapter_url or meta.chapter_id or "unknown chapter"
+        raise RoyalRoadChapterParseError(
+            f"Royal Road chapter content container missing for {chapter_ref!r}"
+        )
+
+    body_html = _clean_chapter_body(content)
+    if not body_html:
+        chapter_ref = meta.chapter_url or meta.chapter_id or "unknown chapter"
+        raise RoyalRoadChapterParseError(
+            f"Royal Road chapter content is empty for {chapter_ref!r}"
+        )
+
+    title = _clean_text(soup.select_one(SELECTOR_CHAPTER_TITLE))
+    if not title:
+        title = _clean_text(meta.title)
+    if not title:
+        title = _meta_content(soup, 'meta[property="og:title"]')
+
+    return RoyalRoadChapter(meta=meta, title=title, body_html=body_html)
