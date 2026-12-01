@@ -1,0 +1,43 @@
+"""Configuration defaults for the Royal Road source adapter.
+
+Selectors come from the M0 reconnaissance recorded in ``docs/decisions.md``
+(Argent Wings sample). The parser and fetcher read their defaults from here so
+Royal Road behaviour can be tuned without touching shared modules.
+"""
+
+BASE_URL: str = "https://www.royalroad.com"
+
+# URL templates (format with the named fields shown).
+FICTION_URL_TEMPLATE: str = f"{BASE_URL}/fiction/{{fiction_id}}/{{fiction_slug}}"
+CHAPTER_URL_TEMPLATE: str = (
+    FICTION_URL_TEMPLATE + "/chapter/{chapter_id}/{chapter_slug}"
+)
+
+# Deterministic smoke-test reference confirmed in decision A1.
+SAMPLE_FICTION_URL: str = f"{BASE_URL}/fiction/204902/argent-wings"
+
+# Polite network defaults. The shared retry policy in fetcher.py is reused in M4.
+REQUEST_TIMEOUT: int = 30
+MAX_RETRIES: int = 3
+RETRY_BACKOFF: float = 2.0
+REQUEST_DELAY: float = 1.5
+REQUEST_JITTER: float = 0.5
+
+# Fiction page selectors (primary + conservative fallbacks).
+SELECTOR_FICTION_TITLE: str = "h1"
+SELECTOR_FICTION_AUTHOR: str = 'h4 a[href^="/profile/"]'
+SELECTOR_FICTION_COVER: str = "div.fiction-cover img"
+SELECTOR_FICTION_COVER_FALLBACK: str = "img.thumbnail"
+SELECTOR_FICTION_DESCRIPTION: str = "div.description"
+SELECTOR_FICTION_DESCRIPTION_FALLBACK: str = ".fiction-description"
+
+# Table-of-contents row selectors.
+SELECTOR_CHAPTER_ROWS: str = "table tbody tr"
+SELECTOR_CHAPTER_LINK: str = 'a[href*="/chapter/"]'
+SELECTOR_CHAPTER_ROW_URL_FALLBACK: str = "tr[data-url]"
+
+# Chapter page selectors.
+SELECTOR_CHAPTER_TITLE: str = "h1"
+SELECTOR_CHAPTER_CONTENT: str = ".chapter-content"
+SELECTOR_CHAPTER_NEXT_TEXT: str = "Next Chapter"
+SELECTOR_CHAPTER_PREV_TEXT: str = "Previous Chapter"
