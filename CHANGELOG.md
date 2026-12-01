@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **M3 — Royal Road chapter parsing and content normalization (`162238e`, `cad02d1`, `84d36f4`):**
+  - Added `RoyalRoadChapter`, `RoyalRoadParseError`, and `RoyalRoadChapterParseError` in `royalroad/parser.py`; `parse_royalroad_chapter()` extracts the `h1` title with metadata fallbacks and prose from `.chapter-content` or guarded alternate containers, raising a typed error when the container is missing or contains no usable prose.
+  - Added `RoyalRoadChapterNavigation` and `parse_royalroad_chapter_navigation()`, which resolve visible `Next Chapter`/`Previous Chapter` anchors within the same fiction, canonicalize their URLs, ignore disabled controls and unrelated links, and expose `has_next`/`has_previous` diagnostics.
+  - Added chapter content/removal/navigation selectors to `royalroad/config.py`. Content cleaning removes scripts, styles, iframes, ads, author-note/portlet blocks, navigation blocks, and empty paragraphs while preserving paragraph order, italics, bold, separators, and prose inside the chapter container. Author notes and navigation outside the container are excluded naturally.
+  - Live chapter 1 validation parsed the full 128-paragraph body (~14,234 characters) and resolved the chapter 2 `Next Chapter` link with the first-chapter previous control correctly treated as disabled. A2/D14 remain deferred to M9: no Playwright fallback was added to the chapter parser.
 - **M2 — Royal Road fiction metadata and TOC parsing (`b159a3b`, `e77873b`, `f3ebb7f`):**
   - Added `RoyalRoadNovelInfo` and `parse_royalroad_fiction_info()` in `royalroad/parser.py`, extracting title, author, description, cover URL, and stable fiction identity from fiction or chapter URLs; relative/protocol-relative covers are normalized, optional fields degrade to empty strings, and title/cover fall back to document metadata.
   - Aligned `royalroad/config.py` with the live fiction page structure, including the `div.cover-art-container img[data-type="cover"]` cover selector.
@@ -35,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **M3 — Royal Road chapter parser coverage (`162238e`, `cad02d1`, `84d36f4`):** Expanded `tests/test_royalroad_parser.py` with title/body extraction, selector fallbacks, typed empty-content failures, first-chapter and mid-fic navigation cases, navigation URL normalization/noise filtering, and content-cleaning invariants. Added `tests/fixtures/royalroad/chapter_argent_wings.html` with seven reading-order paragraphs, inline `em`/`strong`, one scene separator, and representative ad/author-note/portlet junk. Parser suite: **47 tests**; full suite: **158 tests**.
 - **M2 — Royal Road metadata and TOC coverage (`b159a3b`, `e77873b`, `f3ebb7f`):** Extended `tests/test_royalroad_parser.py` with metadata parsing, relative cover normalization, missing-field fallbacks, reading-order TOC extraction, `data-url` fallback, duplicate-link/row deduplication, foreign-fiction and malformed-row rejection, and chapter URL normalization. Added reusable fixtures under `tests/fixtures/royalroad/`; full suite now **142 tests**.
 - **M1 — Royal Road URL matrix (`252055c`):** Added `tests/test_royalroad_parser.py` covering package loading, config defaults, fiction/chapter URL parsing, relative and protocol-relative URLs, query/fragment handling, host validation, and malformed-path rejection; extended `tests/test_scraper.py` with Royal Road slug extraction cases. Full suite: **128 tests**.
 - **M0 — Baseline suite and discovery (`04fb620`):** `python -m unittest` now discovers the full suite instead of running zero tests; baseline at M0 completion was **111 tests** on Python 3.13.
