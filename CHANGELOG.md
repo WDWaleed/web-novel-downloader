@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **M2 — Royal Road fiction metadata and TOC parsing (`b159a3b`, `e77873b`, `f3ebb7f`):**
+  - Added `RoyalRoadNovelInfo` and `parse_royalroad_fiction_info()` in `royalroad/parser.py`, extracting title, author, description, cover URL, and stable fiction identity from fiction or chapter URLs; relative/protocol-relative covers are normalized, optional fields degrade to empty strings, and title/cover fall back to document metadata.
+  - Aligned `royalroad/config.py` with the live fiction page structure, including the `div.cover-art-container img[data-type="cover"]` cover selector.
+  - Added `RoyalRoadChapterMeta` and `parse_royalroad_chapter_index()`, parsing TOC rows in reading order with canonical chapter URLs, titles, ordinals, and release text. Rows missing a title link fall back to `data-url`; foreign-fiction, malformed, non-chapter, and duplicate rows are skipped.
+  - Added trimmed Royal Road fixtures for the Argent Wings fiction page, a minimal metadata page, and TOC edge cases.
 - **M1 — Royal Road package scaffolding and URL normalization (`8533797`, `252055c`):**
   - Added the isolated `royalroad/` source package (`__init__.py`, `config.py`, `fetcher.py`, `parser.py`, `scraper.py`) with lazy submodule exports mirroring `fenrirealm/`; existing Novelight and Fenrir Realm behavior remains unchanged.
   - Added conservative Royal Road defaults in `royalroad/config.py`: `https://www.royalroad.com` base URL, fiction/chapter URL templates, the A1 Argent Wings smoke URL, 30s request timeout, 3 retries, 1.5s delay with ±0.5s jitter, and M0-derived fiction/TOC/chapter selectors.
@@ -30,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **M2 — Royal Road metadata and TOC coverage (`b159a3b`, `e77873b`, `f3ebb7f`):** Extended `tests/test_royalroad_parser.py` with metadata parsing, relative cover normalization, missing-field fallbacks, reading-order TOC extraction, `data-url` fallback, duplicate-link/row deduplication, foreign-fiction and malformed-row rejection, and chapter URL normalization. Added reusable fixtures under `tests/fixtures/royalroad/`; full suite now **142 tests**.
 - **M1 — Royal Road URL matrix (`252055c`):** Added `tests/test_royalroad_parser.py` covering package loading, config defaults, fiction/chapter URL parsing, relative and protocol-relative URLs, query/fragment handling, host validation, and malformed-path rejection; extended `tests/test_scraper.py` with Royal Road slug extraction cases. Full suite: **128 tests**.
 - **M0 — Baseline suite and discovery (`04fb620`):** `python -m unittest` now discovers the full suite instead of running zero tests; baseline at M0 completion was **111 tests** on Python 3.13.
 
