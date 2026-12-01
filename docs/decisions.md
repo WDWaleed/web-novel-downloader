@@ -63,10 +63,17 @@
 
 ### A4 changelog style and cadence - resolved
 
-- Approved format:
+- Original format:
   - Keep an [Unreleased] section.
   - Keep dated/versioned entries for milestone releases.
 - Status: resolved by user confirmation.
+- Revision approved 2026-12-01 after M1: the minimal bullet format was rejected as vague and inadequate.
+  - Required header: Keep a Changelog 1.1.0 + Semantic Versioning 2.0.0 links.
+  - Each milestone gets a bold entry with milestone ID, title, and relevant commit hashes.
+  - Nested bullets must name concrete files, functions, selectors, decisions (A/D IDs), commands, and test outcomes.
+  - Deferred/scope-added work must be explicit (for example A2 → M9, D14).
+  - Keep version comparison links at the bottom of CHANGELOG.md.
+  - Appendix C of the implementation plan now carries this template.
 
 ## 2026-12-01 - M0 baseline gate and tracker deviations
 

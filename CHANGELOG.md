@@ -2,37 +2,68 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on Keep a Changelog and this project follows Semantic Versioning.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 ### Added
 
-- Royal Road: M0 planning bootstrap completed with reconnaissance baselines, URL patterns, and primary/fallback selector strategy for the Argent Wings sample recorded in `docs/decisions.md`.
-- Changelog scaffold using Keep a Changelog sections with a per-milestone entry template.
-- Royal Road: M1 source scaffolding completed with an isolated `royalroad/` package, conservative selectors/pacing config, and fiction/chapter URL helpers.
+- **M1 — Royal Road package scaffolding and URL normalization (`8533797`, `252055c`):**
+  - Added the isolated `royalroad/` source package (`__init__.py`, `config.py`, `fetcher.py`, `parser.py`, `scraper.py`) with lazy submodule exports mirroring `fenrirealm/`; existing Novelight and Fenrir Realm behavior remains unchanged.
+  - Added conservative Royal Road defaults in `royalroad/config.py`: `https://www.royalroad.com` base URL, fiction/chapter URL templates, the A1 Argent Wings smoke URL, 30s request timeout, 3 retries, 1.5s delay with ±0.5s jitter, and M0-derived fiction/TOC/chapter selectors.
+  - Implemented `parse_royalroad_url()` in `royalroad/parser.py`, returning a normalized `RoyalRoadUrlRef` with `fiction_id`, `fiction_slug`, optional `chapter_id`/`chapter_slug`, and canonical fiction/chapter URLs. Supports absolute, protocol-relative, and root-relative URLs; ignores query strings and fragments; rejects foreign domains and malformed paths.
+  - Extended `utils.extract_novel_slug()` to resolve Royal Road fiction and chapter URLs of the form `/fiction/{fiction_id}/{fiction_slug}` to `{fiction_slug}`.
+- **M0 — Royal Road planning bootstrap and changelog foundation (`cd39a3b`, `d9357f1`, `3e7b76c`):**
+  - Recorded the Argent Wings reconnaissance in `docs/decisions.md`: fiction/chapter URL patterns, title/author/cover/description selectors, TOC `table tbody tr` rows with `a[href*="/chapter/"]` links and `tr[data-url]` fallback, and the observed 21-chapter sample TOC.
+  - Recorded A0/A1/A4 confirmations: personal-use posture, Argent Wings as the deterministic smoke URL, and the unreleased/versioned changelog cadence.
+  - Added the initial `CHANGELOG.md` scaffold with Keep a Changelog sections and a per-milestone entry template.
 
 ### Changed
 
-- Royal Road: confirmed personal-use scraping posture and the default smoke-test URL; implementation remains scoped to publicly visible chapters with no bypass automation.
-- Baseline hygiene: Fenrir Realm package exports and parser test formatting normalized; no behavior change.
-- Royal Road URL slug extraction now recognizes `/fiction/{fiction_id}/{fiction_slug}`; Playwright challenge fallback is deferred to post-M8 milestone M9.
+- **M1 — Anti-bot fallback deferred to post-M8 (`0ed4e5f`):** Recorded A2 as deferred for the M1–M8 baseline; `requests` + `BeautifulSoup` remains the only Royal Road fetch path. Added post-M8 milestone **M9** for the approved Playwright challenge bypass, including D14, traceability, and tracker entries. M4.2 will classify challenge pages with typed errors and no silent fallback.
+- **M0 — Baseline test gate and formatting (`04fb620`, `db32783`):** Added `tests/__init__.py` so `python -m unittest` discovers the full suite, normalized Fenrir Realm package/test formatting, and recorded the user clarification that bot-challenge bypass is a later requirement.
+
+### Fixed
+
+- **M0 — Fenrir Realm baseline repair (`cd39a3b`):** Added lazy `fenrirealm` submodule exports via `__getattr__`, renamed the Fenrir Realm test classes to `TestFenrirRealm*`, and restored the pre-Royal-Road baseline before implementation work began.
 
 ### Tests
 
-- Added `tests/__init__.py` so `python -m unittest` discovers the full suite; all 111 baseline tests pass on Python 3.13.
-- Added Royal Road package and URL parsing tests, including good/bad URL forms; full suite now 128 tests green.
+- **M1 — Royal Road URL matrix (`252055c`):** Added `tests/test_royalroad_parser.py` covering package loading, config defaults, fiction/chapter URL parsing, relative and protocol-relative URLs, query/fragment handling, host validation, and malformed-path rejection; extended `tests/test_scraper.py` with Royal Road slug extraction cases. Full suite: **128 tests**.
+- **M0 — Baseline suite and discovery (`04fb620`):** `python -m unittest` now discovers the full suite instead of running zero tests; baseline at M0 completion was **111 tests** on Python 3.13.
 
 ## [v1.0.0] - 2026-12-01
 
+First stable CLI release with Novelight and Fenrir Realm support. This release establishes the source-adapter layout, per-novel output isolation, and the shared Pandoc EPUB pipeline; GUI work is out of scope.
+
 ### Added
 
-- Stable CLI baseline release with Novelight and Fenrir Realm support.
+- **Novelight pipeline (`d1a27e1`, `9affc50`, `b17d087`):** Direct Novelight chapter parsing with pagination/read-chapter API support, universal obfuscated-watermark stripping (homoglyphs, zero-width characters, decorative noise), typography preservation, and normalized chapter titles.
+- **Fenrir Realm source adapter (`7998637`, `935f4e5`, `79d4c87`, `58ab6af`):** Isolated `fenrirealm/` package with parser unit tests (no browser required), Playwright stealth fetching with persistent profile and Cloudflare challenge handling, and an end-to-end download orchestrator.
+- **Multi-source CLI routing (`2ed7253`, `422c28b`):** Added `--source` (`auto`, `novelight`, `fenrirealm`) and URL-based platform detection with dispatch to the selected source adapter.
+- **Metadata, covers, and EPUB structure (`fa24aaf`, `9d99739`, `8268eb9`):** Dynamic EPUB titles/authors/descriptions from parsed metadata, automatic cover image fetch and embedding, and adaptive volume handling that generates nested volume TOCs only when a novel has real volumes.
+- **Pandoc and output hardening (`2601532`, `d83e34f`, `437c6a1`):** Per-novel `pandoc_defaults.yaml` to bypass Windows' 32k command-line limit, unique per-novel output directories to prevent chapter cache collisions, and sanitized saved chapter files before EPUB compilation.
+- **CLI and terminal UX (`285ea96`, `d1df758`, `fda8733`, `e29ec92`):** `--info`/`--url` metadata lookup, `--fast` pacing mode, positional novel URLs, and Rich progress/summary output replacing tqdm.
 
 ### Changed
 
-- None.
+- **Novelight migration (`d1a27e1`):** Moved the scraper from LoLoBun to Novelight.net with volume-nested EPUB support.
+- **Chapter sequencing (`f573f11`, `a3f7a49`):** Follow next-episode links instead of decrementing chapter IDs, and enforce sequential numbering across volume/arc resets.
+- **Content cleanup (`6d8d244`):** Strip redundant chapter and volume title headers from chapter bodies before saving.
+- **Dependency management (`592a108`):** Migrated project dependency management to `uv`.
+- **Naming and documentation (`4e8c4ea`, `3987904`):** Standardized the source name to "Fenrir Realm" and refreshed README usage/feature documentation.
+
+### Fixed
+
+- **Watermark/typography regressions (`b17d087`):** Preserved curly quotes, em-dashes, ellipses, and surrounding prose while removing watermarks.
+- **Output and build limits (`437c6a1`, `2601532`):** Prevented cross-novel chapter collisions and removed the Windows 32k Pandoc argument limit.
+- **Fenrir Realm reliability (`58ab6af`):** Fixed Cloudflare handling, switched to a real Chrome channel when available, and updated selector/orchestrator behavior.
 
 ### Tests
 
-- Baseline project tests and smoke validations used for release readiness.
+- Added parser, fetcher, scraper, EPUB, and watermark test coverage, including a watermark batch audit tool for chapters 11–40 that verified 58 stripped markers with zero residual leaks.
+- Fenrir Realm parser tests run against captured HTML fixtures without a browser; EPUB builder tests cover TOC depth, metadata, cover handling, and deterministic chapter ordering.
+
+[Unreleased]: https://github.com/WDWaleed/Novelight-WN-Downloader/compare/v1.0.0...HEAD
+[v1.0.0]: https://github.com/WDWaleed/Novelight-WN-Downloader/releases/tag/v1.0.0
