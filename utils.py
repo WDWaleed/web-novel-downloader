@@ -14,7 +14,7 @@ from fetcher import download_cover_image
 
 
 def detect_source(url: Optional[str] = None, default: str = "novelight") -> str:
-    """Detect platform source ('novelight' or 'fenrirealm') from a URL.
+    """Detect platform source from a URL.
 
     Args:
         url: URL string to inspect.
@@ -22,6 +22,7 @@ def detect_source(url: Optional[str] = None, default: str = "novelight") -> str:
 
     Returns:
         'fenrirealm' if 'fenrirealm.com' is in url,
+        'royalroad' if 'royalroad.com' is in url,
         'novelight' if 'novelight.net' is in url,
         otherwise `default`.
     """
@@ -29,6 +30,8 @@ def detect_source(url: Optional[str] = None, default: str = "novelight") -> str:
         url_lower = str(url).lower()
         if "fenrirealm.com" in url_lower:
             return "fenrirealm"
+        if "royalroad.com" in url_lower:
+            return "royalroad"
         if "novelight.net" in url_lower:
             return "novelight"
     return default

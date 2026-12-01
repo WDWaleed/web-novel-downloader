@@ -434,6 +434,26 @@ class TestScraper(unittest.TestCase):
             detect_source("HTTPS://NOVELIGHT.NET/BOOK/TEST"),
             "novelight",
         )
+        # Royal Road URLs
+        self.assertEqual(
+            detect_source(
+                "https://www.royalroad.com/fiction/204902/argent-wings"
+            ),
+            "royalroad",
+        )
+        self.assertEqual(
+            detect_source(
+                "https://royalroad.com/fiction/204902/argent-wings"
+                "/chapter/4350007/chapter-1-ruin"
+            ),
+            "royalroad",
+        )
+        self.assertEqual(
+            detect_source(
+                "HTTPS://WWW.ROYALROAD.COM/FICTION/204902/ARGENT-WINGS"
+            ),
+            "royalroad",
+        )
         # Unknown domain / non-URL fallback to default
         self.assertEqual(detect_source("https://example.com/some-novel"), "novelight")
         self.assertEqual(detect_source("337"), "novelight")
@@ -481,12 +501,48 @@ class TestScraper(unittest.TestCase):
         args = parse_arguments(["--info", "https://fenrirealm.com/series/test"])
         self.assertEqual(args.source, "fenrirealm")
 
+        # Royal Road URLs resolve to the royalroad source and keep source-local
+        # pacing defaults unresolved for the orchestrator.
+        royalroad_url = (
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+        )
+        args = parse_arguments([royalroad_url])
+        self.assertEqual(args.source, "royalroad")
+        self.assertIsNone(args.delay)
+        self.assertIsNone(args.jitter)
+
+        args = parse_arguments(["--source", "auto", royalroad_url, "--fast"])
+        self.assertEqual(args.source, "royalroad")
+        self.assertIsNone(args.delay)
+        self.assertIsNone(args.jitter)
+
+        args = parse_arguments(
+            ["--source", "royalroad", "--delay", "0.3", royalroad_url]
+        )
+        self.assertEqual(args.source, "royalroad")
+        self.assertEqual(args.delay, 0.3)
+        self.assertIsNone(args.jitter)
+
     @patch("fenrirealm.scraper.scrape_fenrirealm")
     def test_scrape_novel_dispatches_fenrirealm_with_auto_source(self, mock_scrape_fenrirealm):
         args = parse_arguments(["https://fenrirealm.com/series/absolute-regression", "--max-chapters", "1"])
         self.assertEqual(args.source, "fenrirealm")
         scrape_novel(args)
         mock_scrape_fenrirealm.assert_called_once_with(args)
+
+    @patch("royalroad.scraper.scrape_royalroad")
+    def test_scrape_novel_dispatches_royalroad_with_auto_source(
+        self, mock_scrape_royalroad
+    ):
+        args = parse_arguments([
+            "https://www.royalroad.com/fiction/204902/argent-wings",
+            "--max-chapters", "1",
+        ])
+        self.assertEqual(args.source, "royalroad")
+
+        scrape_novel(args)
+
+        mock_scrape_royalroad.assert_called_once_with(args)
 
     @patch("fenrirealm.scraper.fetch_chapter_html")
     @patch("fenrirealm.scraper.build_epub")

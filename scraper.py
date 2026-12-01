@@ -557,7 +557,7 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     # Source Selection
     parser.add_argument(
         "--source",
-        choices=["auto", "novelight", "fenrirealm"],
+        choices=["auto", "novelight", "fenrirealm", "royalroad"],
         default="auto",
         help="Source site to scrape from",
     )
@@ -601,10 +601,15 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         target_url = args.url or (args.fetch_info if isinstance(args.fetch_info, str) else None)
         args.source = detect_source(target_url, default="novelight")
 
-    # Resolve delay and jitter defaults based on --fast flag and explicit overrides
+    # Resolve delay and jitter defaults based on --fast flag and explicit overrides.
+    # Royal Road resolves its own source-local defaults in its orchestrator, so
+    # only explicit CLI overrides are forwarded for that source.
     delay = getattr(args, "delay", None)
     jitter = getattr(args, "jitter", None)
-    if args.fast:
+    if getattr(args, "source", "novelight") == "royalroad":
+        args.delay = delay
+        args.jitter = jitter
+    elif args.fast:
         args.delay = delay if delay is not None else config.FAST_DELAY
         args.jitter = jitter if jitter is not None else config.FAST_JITTER
     else:
@@ -721,6 +726,12 @@ def scrape_novel(args: argparse.Namespace) -> None:
     if getattr(args, "source", "novelight") == "fenrirealm":
         from fenrirealm.scraper import scrape_fenrirealm
         scrape_fenrirealm(args)
+        return
+
+    # Dispatch to Royal Road scraper if --source=royalroad
+    if getattr(args, "source", "novelight") == "royalroad":
+        from royalroad.scraper import scrape_royalroad
+        scrape_royalroad(args)
         return
 
     # If novel URL is specified for downloading, auto-fetch details to resolve IDs
