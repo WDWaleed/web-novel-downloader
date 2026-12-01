@@ -8,11 +8,13 @@ from royalroad import config
 from royalroad.parser import (
     RoyalRoadChapter,
     RoyalRoadChapterMeta,
+    RoyalRoadChapterNavigation,
     RoyalRoadChapterParseError,
     RoyalRoadNovelInfo,
     RoyalRoadParseError,
     parse_royalroad_chapter,
     parse_royalroad_chapter_index,
+    parse_royalroad_chapter_navigation,
     parse_royalroad_fiction_info,
     parse_royalroad_url,
 )
@@ -487,3 +489,105 @@ class TestRoyalRoadChapterParsing(unittest.TestCase):
             parse_royalroad_chapter(
                 '<div class="chapter-content"><p>Body.</p></div>', None
             )
+
+
+class TestRoyalRoadChapterNavigationParsing(unittest.TestCase):
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+    NEXT_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350190/chapter-2-beliam"
+    )
+
+    def test_first_chapter_has_disabled_previous_and_next_link(self):
+        html = """
+        <div class="row nav-buttons">
+          <button class="btn btn-primary" disabled="disabled">
+            Previous <br class="visible-xs-block">Chapter
+          </button>
+          <a href="/fiction/204902/argent-wings/chapter/4350190/chapter-2-beliam">
+            Next <br class="visible-xs-block">Chapter
+          </a>
+        </div>
+        """
+        nav = parse_royalroad_chapter_navigation(html, self.CHAPTER_URL)
+
+        self.assertIsInstance(nav, RoyalRoadChapterNavigation)
+        self.assertEqual(nav.chapter_url, self.CHAPTER_URL)
+        self.assertEqual(nav.previous_url, "")
+        self.assertFalse(nav.has_previous)
+        self.assertEqual(nav.next_url, self.NEXT_URL)
+        self.assertTrue(nav.has_next)
+
+    def test_parses_both_navigation_directions(self):
+        html = """
+        <div class="row nav-buttons">
+          <a href="/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin">
+            Previous Chapter
+          </a>
+          <a href="/fiction/204902/argent-wings/chapter/4350412/chapter-3-on-the-road">
+            Next Chapter
+          </a>
+        </div>
+        """
+        nav = parse_royalroad_chapter_navigation(
+            html,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350190/chapter-2-beliam",
+        )
+
+        self.assertEqual(
+            nav.previous_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350007/chapter-1-ruin",
+        )
+        self.assertEqual(
+            nav.next_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350412/chapter-3-on-the-road",
+        )
+
+    def test_normalizes_navigation_urls_and_ignores_noise(self):
+        html = """
+        <a href="/fiction/204902/argent-wings/chapter/4350412/chapter-3-on-the-road?x=1#top">
+          Next Chapter
+        </a>
+        <a href="//www.royalroad.com/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin">
+          Previous Chapter
+        </a>
+        <a href="https://fenrirealm.com/series/absolute-regression">Next Chapter</a>
+        <a href="/report/chapter/4350007">Report Chapter</a>
+        <a href="/fiction/204902/argent-wings">Fiction Index</a>
+        """
+        nav = parse_royalroad_chapter_navigation(html, self.NEXT_URL)
+
+        self.assertEqual(
+            nav.next_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350412/chapter-3-on-the-road",
+        )
+        self.assertEqual(
+            nav.previous_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350007/chapter-1-ruin",
+        )
+
+    def test_returns_empty_navigation_when_links_are_absent(self):
+        nav = parse_royalroad_chapter_navigation("", self.CHAPTER_URL)
+
+        self.assertEqual(nav.previous_url, "")
+        self.assertEqual(nav.next_url, "")
+        self.assertFalse(nav.has_previous)
+        self.assertFalse(nav.has_next)
+
+    def test_rejects_non_chapter_url(self):
+        for url in (
+            "https://www.royalroad.com/fiction/204902/argent-wings",
+            "https://novelight.net/book/ghost-story",
+            "",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    parse_royalroad_chapter_navigation("", url)

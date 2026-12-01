@@ -21,6 +21,9 @@ from royalroad.config import (
     SELECTOR_CHAPTER_CONTENT_FALLBACKS,
     SELECTOR_CHAPTER_CONTENT_REMOVE,
     SELECTOR_CHAPTER_LINK,
+    SELECTOR_CHAPTER_NAV_LINKS,
+    SELECTOR_CHAPTER_NEXT_TEXT,
+    SELECTOR_CHAPTER_PREV_TEXT,
     SELECTOR_CHAPTER_ROWS,
     SELECTOR_CHAPTER_TITLE,
     SELECTOR_FICTION_AUTHOR,
@@ -105,6 +108,25 @@ class RoyalRoadChapter:
     meta: RoyalRoadChapterMeta
     title: str
     body_html: str
+
+
+@dataclass(frozen=True)
+class RoyalRoadChapterNavigation:
+    """Next/previous chapter links parsed from a chapter page's navigation."""
+
+    chapter_url: str
+    previous_url: str = ""
+    next_url: str = ""
+
+    @property
+    def has_previous(self) -> bool:
+        """True when the page exposes an enabled previous-chapter link."""
+        return bool(self.previous_url)
+
+    @property
+    def has_next(self) -> bool:
+        """True when the page exposes an enabled next-chapter link."""
+        return bool(self.next_url)
 
 
 def parse_royalroad_url(url: str) -> Optional[RoyalRoadUrlRef]:
@@ -414,3 +436,51 @@ def parse_royalroad_chapter(
         title = _meta_content(soup, 'meta[property="og:title"]')
 
     return RoyalRoadChapter(meta=meta, title=title, body_html=body_html)
+
+
+def parse_royalroad_chapter_navigation(
+    html: str, chapter_url: str
+) -> RoyalRoadChapterNavigation:
+    """Parse next/previous chapter links by their visible anchor text.
+
+    Disabled previous/next controls render as ``<button>`` elements with no
+    ``href``, so the first chapter naturally yields an empty ``previous_url``.
+    Links pointing outside the same fiction, non-chapter links, and malformed
+    hrefs are ignored.
+
+    Raises:
+        ValueError: If ``chapter_url`` is not a Royal Road chapter URL.
+    """
+    ref = parse_royalroad_url(chapter_url)
+    if ref is None or not ref.is_chapter:
+        raise ValueError(f"not a Royal Road chapter URL: {chapter_url!r}")
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    previous_url = ""
+    next_url = ""
+    next_text = SELECTOR_CHAPTER_NEXT_TEXT.casefold()
+    previous_text = SELECTOR_CHAPTER_PREV_TEXT.casefold()
+
+    for anchor in soup.select(SELECTOR_CHAPTER_NAV_LINKS):
+        anchor_text = _clean_text(anchor).casefold()
+        target_ref = parse_royalroad_url(str(anchor.get("href") or ""))
+        if (
+            target_ref is None
+            or not target_ref.is_chapter
+            or target_ref.fiction_id != ref.fiction_id
+        ):
+            continue
+
+        if not next_url and next_text in anchor_text:
+            next_url = target_ref.chapter_url
+        elif not previous_url and previous_text in anchor_text:
+            previous_url = target_ref.chapter_url
+
+        if next_url and previous_url:
+            break
+
+    return RoyalRoadChapterNavigation(
+        chapter_url=ref.chapter_url,
+        previous_url=previous_url,
+        next_url=next_url,
+    )
