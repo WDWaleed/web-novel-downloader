@@ -26,6 +26,7 @@ if sys.platform == "win32":
                 pass
 
 from rich.console import Console
+from rich.panel import Panel
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -195,6 +196,99 @@ def _build_summary_table(rows: list[dict]) -> Table:
     return table
 
 
+def build_royalroad_info_table(
+    info: RoyalRoadNovelInfo,
+    chapters: Optional[list[RoyalRoadChapterMeta]] = None,
+) -> Table:
+    """Build the metadata table used by ``--info``."""
+    table = Table(title="Royal Road Fiction Info", show_header=False)
+    table.add_column("Field", style="cyan", no_wrap=True)
+    table.add_column("Value")
+
+    table.add_row("Title", info.title or "Unknown")
+    table.add_row("Author", info.author or "Unknown")
+    table.add_row("URL", info.url)
+    table.add_row("Fiction ID", info.fiction_id or "Unknown")
+    if chapters is not None:
+        table.add_row("Chapters", str(len(chapters)))
+    if info.cover_url:
+        table.add_row("Cover", info.cover_url)
+    return table
+
+
+def _build_chapter_table(
+    chapters: list[RoyalRoadChapterMeta], title: str
+) -> Table:
+    table = Table(title=title)
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Chapter")
+    table.add_column("Released", style="dim")
+
+    for meta in chapters:
+        table.add_row(
+            str(meta.ordinal),
+            meta.title or f"Chapter {meta.ordinal}",
+            meta.release_text,
+        )
+    return table
+
+
+def _royalroad_command_hints(info: RoyalRoadNovelInfo) -> str:
+    return (
+        f'[bold]Download all:[/bold] python scraper.py "{info.url}"\n'
+        f'[bold]List chapters:[/bold] python scraper.py "{info.url}" --list-only\n'
+        f'[bold]First 5:[/bold] python scraper.py "{info.url}" --max-chapters 5'
+    )
+
+
+def display_royalroad_info(
+    info: RoyalRoadNovelInfo,
+    chapters: Optional[list[RoyalRoadChapterMeta]] = None,
+) -> None:
+    """Render fiction metadata, chapter count, and command hints."""
+    console.print()
+    console.print(build_royalroad_info_table(info, chapters))
+    if info.description:
+        console.print(
+            Panel(
+                info.description,
+                title="Description",
+                border_style="cyan",
+                padding=(0, 2),
+            )
+        )
+    console.print(
+        Panel(
+            _royalroad_command_hints(info),
+            title="[bold green]Download Commands[/bold green]",
+            border_style="green",
+            padding=(0, 2),
+        )
+    )
+    console.print()
+
+
+def display_royalroad_chapter_list(
+    chapters: list[RoyalRoadChapterMeta],
+    info: Optional[RoyalRoadNovelInfo] = None,
+) -> None:
+    """Render the table used by ``--list-only``."""
+    title = f"Chapter Index ({len(chapters)} chapters)"
+    if info is not None and info.title:
+        title = f"{info.title} - {title}"
+    console.print(_build_chapter_table(chapters, title))
+
+
+def display_royalroad_info_flow(url: str) -> None:
+    """Fetch and display Royal Road fiction metadata without downloading."""
+    with console.status(
+        f"[bold cyan]Fetching Royal Road fiction info from {url}...[/bold cyan]",
+        spinner="dots",
+    ):
+        info, chapters = fetch_royalroad_details(url)
+    display_royalroad_info(info, chapters)
+
+
 def scrape_royalroad(args: argparse.Namespace) -> None:
     """Download a Royal Road fiction into the shared chapter output layout.
 
@@ -233,6 +327,10 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
 
     if not target_chapters:
         logger.warning("No chapters match the selected criteria.")
+        return
+
+    if getattr(args, "list_only", False):
+        display_royalroad_chapter_list(target_chapters, info)
         return
 
     chapters_dir = os.path.join(args.output_dir, "chapters")

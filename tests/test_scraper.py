@@ -587,6 +587,17 @@ class TestScraper(unittest.TestCase):
             display_novel_info_flow("https://fenrirealm.com/series/absolute-regression")
         mock_fetch_info.assert_called_once_with("https://fenrirealm.com/series/absolute-regression")
 
+    @patch("royalroad.scraper.display_royalroad_info_flow")
+    def test_display_novel_info_flow_dispatches_to_royalroad(
+        self, mock_display_royalroad
+    ):
+        from scraper import display_novel_info_flow
+
+        url = "https://www.royalroad.com/fiction/204902/argent-wings"
+        display_novel_info_flow(url)
+
+        mock_display_royalroad.assert_called_once_with(url)
+
     @patch("scraper.fetch_novel_details")
     def test_display_novel_info_flow_uses_novelight_for_novelight_urls(self, mock_fetch_details):
         """display_novel_info_flow() calls fetch_novel_details for novelight.net URLs."""
@@ -633,6 +644,24 @@ class TestScraper(unittest.TestCase):
         scrape_novel(args)
         mock_fetch_info.assert_called_once()
         self.assertIn("fenrirealm.com", mock_fetch_info.call_args[0][0])
+
+    @patch("royalroad.scraper.display_royalroad_info_flow")
+    def test_scrape_novel_info_royalroad_dispatch(self, mock_display_royalroad):
+        url = "https://www.royalroad.com/fiction/204902/argent-wings"
+
+        # 1. Positional / flag URL auto-detected
+        args = parse_arguments(["--info", url])
+        scrape_novel(args)
+        mock_display_royalroad.assert_called_once_with(url)
+
+        # 2. Explicit royalroad source with bare --info uses the sample URL
+        mock_display_royalroad.reset_mock()
+        args = parse_arguments(["--source", "royalroad", "--info"])
+        scrape_novel(args)
+        mock_display_royalroad.assert_called_once()
+        self.assertIn(
+            "royalroad.com", mock_display_royalroad.call_args[0][0]
+        )
 
     @patch("scraper.fetch_novel_details")
     @patch("scraper.fetch_chapter_index")

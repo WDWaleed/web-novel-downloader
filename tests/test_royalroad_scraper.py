@@ -1,6 +1,7 @@
 """Tests for Royal Road fetching, challenge classification, and pacing."""
 
 import argparse
+import io
 import os
 import shutil
 import tempfile
@@ -23,6 +24,8 @@ from royalroad.fetcher import (
 )
 from royalroad.parser import RoyalRoadChapterParseError
 from royalroad.scraper import (
+    display_royalroad_info,
+    display_royalroad_info_flow,
     fetch_royalroad_details,
     filter_royalroad_chapters,
     scrape_royalroad,
@@ -535,6 +538,69 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
         mock_wait.assert_called_once_with(
             fast_mode=True, delay=0.25, jitter=None
         )
+
+    def test_scrape_list_only_displays_index_without_downloading(self):
+        args = self._args(
+            list_only=True, start_chapter=2, max_chapters=1
+        )
+
+        with (
+            patch(
+                "royalroad.scraper.fetch_fiction_page",
+                return_value=self.fiction_html,
+            ),
+            patch("royalroad.scraper.fetch_chapter_page") as mock_chapter,
+            patch(
+                "royalroad.scraper.wait_between_chapter_requests"
+            ) as mock_wait,
+            patch("royalroad.scraper.download_cover_image") as mock_cover,
+            patch(
+                "royalroad.scraper.display_royalroad_chapter_list"
+            ) as mock_list,
+        ):
+            scrape_royalroad(args)
+
+        mock_chapter.assert_not_called()
+        mock_wait.assert_not_called()
+        mock_cover.assert_not_called()
+        mock_list.assert_called_once()
+        displayed = mock_list.call_args.args[0]
+        self.assertEqual([chapter.ordinal for chapter in displayed], [2])
+        self.assertFalse(os.path.exists(self.chapters_dir))
+
+    def test_display_info_flow_fetches_and_renders_metadata(self):
+        info, chapters = self._parse_fixture_details()
+
+        with (
+            patch(
+                "royalroad.scraper.fetch_royalroad_details",
+                return_value=(info, chapters),
+            ) as mock_fetch,
+            patch("royalroad.scraper.display_royalroad_info") as mock_display,
+            patch("royalroad.scraper.console", Console(quiet=True)),
+        ):
+            display_royalroad_info_flow(self.FICTION_URL)
+
+        mock_fetch.assert_called_once_with(self.FICTION_URL)
+        mock_display.assert_called_once_with(info, chapters)
+
+    def test_display_info_renders_chapter_count_and_command_hints(self):
+        info, chapters = self._parse_fixture_details()
+        stream = io.StringIO()
+        render_console = Console(
+            file=stream, width=160, force_terminal=False, color_system=None
+        )
+
+        with patch("royalroad.scraper.console", render_console):
+            display_royalroad_info(info, chapters)
+
+        output = stream.getvalue()
+        self.assertIn("Argent Wings", output)
+        self.assertIn("GhostReaper", output)
+        self.assertIn("Chapters", output)
+        self.assertIn("3", output)
+        self.assertIn("--list-only", output)
+        self.assertIn("--max-chapters 5", output)
 
     def test_scrape_requires_a_url(self):
         with self.assertRaises(ValueError):

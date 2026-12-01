@@ -351,10 +351,11 @@ def display_novel_info(info: NovelInfo, chapters: Optional[list[ChapterMeta]] = 
 def display_novel_info_flow(url_or_slug: str) -> None:
     """Fetch and display novel details with rich progress spinner.
 
-    Automatically dispatches to the Fenrir Realm info fetcher when the URL
-    contains 'fenrirealm.com', otherwise falls back to the Novelight flow.
+    Dispatches Fenrir Realm and Royal Road URLs to their source adapters;
+    Novelight remains the default flow.
     """
-    if detect_source(url_or_slug) == "fenrirealm":
+    source = detect_source(url_or_slug)
+    if source == "fenrirealm":
         from fenrirealm.parser import fetch_fenrirealm_info
         with console.status(
             f"[bold cyan]Fetching Fenrir Realm series info from {url_or_slug}...[/bold cyan]",
@@ -362,6 +363,11 @@ def display_novel_info_flow(url_or_slug: str) -> None:
         ):
             info = fetch_fenrirealm_info(url_or_slug)
         display_novel_info(info)
+        return
+
+    if source == "royalroad":
+        from royalroad.scraper import display_royalroad_info_flow
+        display_royalroad_info_flow(url_or_slug)
         return
 
     canonical_url = normalize_novel_url(url_or_slug)
@@ -706,17 +712,20 @@ def scrape_novel(args: argparse.Namespace) -> None:
 
     # Phase 0: Novel Info fetch mode
     if getattr(args, "fetch_info", False):
-        default_url = (
-            "https://fenrirealm.com/series/absolute-regression"
-            if getattr(args, "source", None) == "fenrirealm"
-            else config.BOOK_URL
-        )
+        source = getattr(args, "source", None)
+        if source == "fenrirealm":
+            default_url = "https://fenrirealm.com/series/absolute-regression"
+        elif source == "royalroad":
+            from royalroad.config import SAMPLE_FICTION_URL
+            default_url = SAMPLE_FICTION_URL
+        else:
+            default_url = config.BOOK_URL
         target_url = (
             args.fetch_info
             if isinstance(args.fetch_info, str)
             else (args.url or default_url)
         )
-        if getattr(args, "source", None) == "fenrirealm" and "fenrirealm.com" not in target_url:
+        if source == "fenrirealm" and "fenrirealm.com" not in target_url:
             from fenrirealm.parser import _normalize_series_url
             target_url = _normalize_series_url(target_url)
         display_novel_info_flow(target_url)
