@@ -127,3 +127,17 @@
 
 - M4.3 tests verify source defaults, fast-mode defaults, explicit CLI overrides (including `0.0`), and delegation to the shared jitter sleep helper.
 - No Novelight or Fenrir Realm pacing behavior changes.
+
+## 2026-12-01 - M5 Royal Road orchestration decisions
+
+### Decisions
+
+- Chapter file names use the 1-based table-of-contents position (`RoyalRoadChapterMeta.ordinal`), not the numeric value in the chapter title. Royal Road titles can skip or renumber (the fixture's third row is "Chapter 20 - Stargazing"); position-based names keep saved files contiguous and let `get_saved_chapter_files()` order the EPUB deterministically.
+- A detected challenge during the chapter loop stops the run immediately, retaining already-saved chapters for resume. Other per-chapter fetch/parse errors are recorded in the summary and skipped so one bad chapter does not discard the run.
+- `--list-only` returns before output-directory creation, cover download, or chapter fetches.
+- EPUB assembly remains M6.1 work; M5 only produces shared-pipeline chapter files.
+
+### Reason
+
+- These choices match the shared save/EPUB conventions and keep challenge failures fast in the approved no-fallback baseline.
+- M5.3's info/list-only parity should be side-effect-free, matching the Novelight behavior of listing before download.
