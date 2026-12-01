@@ -1,10 +1,15 @@
 """Tests for Royal Road fetching, challenge classification, and pacing."""
 
+import argparse
+import os
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import requests
+from rich.console import Console
 
 from royalroad import config
 from royalroad.fetcher import (
@@ -15,6 +20,12 @@ from royalroad.fetcher import (
     is_royalroad_challenge_page,
     resolve_pacing,
     wait_between_chapter_requests,
+)
+from royalroad.parser import RoyalRoadChapterParseError
+from royalroad.scraper import (
+    fetch_royalroad_details,
+    filter_royalroad_chapters,
+    scrape_royalroad,
 )
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "royalroad"
@@ -256,3 +267,275 @@ class TestRoyalRoadPacing(unittest.TestCase):
         mock_sleep.assert_called_once_with(
             config.FAST_DELAY, config.FAST_JITTER
         )
+
+
+class TestRoyalRoadOrchestrator(unittest.TestCase):
+    FICTION_URL = "https://www.royalroad.com/fiction/204902/argent-wings"
+    COVER_URL = (
+        "https://www.royalroadcdn.com/public/covers-large/"
+        "argent-wings-aaba6fmlrhk.webp?time=1792817084"
+    )
+    CHAPTER_1_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+    CHAPTER_2_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350190/chapter-2-beliam"
+    )
+    CHAPTER_20_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4437800/chapter-20-stargazing"
+    )
+
+    def setUp(self):
+        self.test_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.test_dir, ignore_errors=True)
+        self.fiction_html = load_fixture("fiction_argent_wings.html")
+        self.chapter_html = load_fixture("chapter_argent_wings.html")
+
+    @property
+    def chapters_dir(self):
+        return os.path.join(self.test_dir, "chapters")
+
+    def _args(self, **overrides):
+        values = {
+            "url": self.FICTION_URL,
+            "title": None,
+            "author": None,
+            "epub_filename": None,
+            "output_dir": self.test_dir,
+            "start_chapter": 1,
+            "max_chapters": 0,
+            "delay": None,
+            "jitter": None,
+            "fast": False,
+            "force": False,
+            "lang": "en",
+            "cover": None,
+        }
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def _run(self, args, chapter_side_effect=None, cover_side_effect=None):
+        chapter_kwargs = (
+            {"return_value": self.chapter_html}
+            if chapter_side_effect is None
+            else {"side_effect": chapter_side_effect}
+        )
+        cover_kwargs = (
+            {"side_effect": cover_side_effect}
+            if cover_side_effect is not None
+            else {"return_value": os.path.join(self.test_dir, "cover.jpg")}
+        )
+        with (
+            patch("royalroad.scraper.console", Console(quiet=True)),
+            patch(
+                "royalroad.scraper.fetch_fiction_page",
+                return_value=self.fiction_html,
+            ) as mock_fiction,
+            patch(
+                "royalroad.scraper.fetch_chapter_page", **chapter_kwargs
+            ) as mock_chapter,
+            patch(
+                "royalroad.scraper.wait_between_chapter_requests"
+            ) as mock_wait,
+            patch(
+                "royalroad.scraper.download_cover_image", **cover_kwargs
+            ) as mock_cover,
+        ):
+            scrape_royalroad(args)
+        return mock_fiction, mock_chapter, mock_wait, mock_cover
+
+    def _saved_files(self):
+        if not os.path.isdir(self.chapters_dir):
+            return []
+        return sorted(os.listdir(self.chapters_dir))
+
+    def _read_chapter(self, ordinal):
+        path = os.path.join(self.chapters_dir, f"chapter_{ordinal:04d}.html")
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_fetch_details_parses_metadata_and_reading_order(self):
+        with patch(
+            "royalroad.scraper.fetch_fiction_page",
+            return_value=self.fiction_html,
+        ) as mock_fetch:
+            info, chapters = fetch_royalroad_details(
+                self.FICTION_URL + "?tab=chapters#top"
+            )
+
+        mock_fetch.assert_called_once_with(self.FICTION_URL)
+        self.assertEqual(info.title, "Argent Wings")
+        self.assertEqual(info.author, "GhostReaper")
+        self.assertEqual(
+            [chapter.ordinal for chapter in chapters], [1, 2, 3]
+        )
+        self.assertEqual(chapters[0].chapter_url, self.CHAPTER_1_URL)
+        self.assertEqual(chapters[-1].chapter_url, self.CHAPTER_20_URL)
+
+    def test_filter_chapters_uses_start_and_max_semantics(self):
+        _, chapters = self._parse_fixture_details()
+
+        self.assertEqual(
+            [chapter.ordinal for chapter in filter_royalroad_chapters(chapters)],
+            [1, 2, 3],
+        )
+        self.assertEqual(
+            [
+                chapter.ordinal
+                for chapter in filter_royalroad_chapters(
+                    chapters, start_chapter=2, max_chapters=1
+                )
+            ],
+            [2],
+        )
+        self.assertEqual(
+            filter_royalroad_chapters(chapters, start_chapter=99), []
+        )
+
+    def _parse_fixture_details(self):
+        with patch(
+            "royalroad.scraper.fetch_fiction_page",
+            return_value=self.fiction_html,
+        ):
+            return fetch_royalroad_details(self.FICTION_URL)
+
+    def test_scrape_saves_all_chapters_with_metadata_and_pacing(self):
+        args = self._args()
+
+        _, mock_chapter, mock_wait, mock_cover = self._run(args)
+
+        self.assertEqual(
+            self._saved_files(),
+            ["chapter_0001.html", "chapter_0002.html", "chapter_0003.html"],
+        )
+        self.assertEqual(mock_chapter.call_count, 3)
+        self.assertEqual(
+            [call.args[0] for call in mock_chapter.call_args_list],
+            [self.CHAPTER_1_URL, self.CHAPTER_2_URL, self.CHAPTER_20_URL],
+        )
+        self.assertEqual(mock_wait.call_count, 2)
+
+        chapter_one = self._read_chapter(1)
+        self.assertIn("<h1>Chapter 1 - Ruin</h1>", chapter_one)
+        self.assertIn("The ruined hall stretched into darkness", chapter_one)
+        self.assertNotIn("Advertisement inside the chapter body", chapter_one)
+        self.assertNotIn("This portlet block should not survive", chapter_one)
+
+        self.assertEqual(args.title, "Argent Wings")
+        self.assertEqual(args.author, "GhostReaper")
+        self.assertEqual(args.epub_filename, "argent-wings.epub")
+        self.assertEqual(args.cover, os.path.join(self.test_dir, "cover.jpg"))
+        mock_cover.assert_called_once()
+        self.assertEqual(mock_cover.call_args.kwargs["cover_url"], self.COVER_URL)
+
+    def test_scrape_resume_skips_existing_chapter_files(self):
+        first_args = self._args()
+        self._run(first_args)
+        self.assertEqual(len(self._saved_files()), 3)
+
+        second_args = self._args()
+        _, mock_chapter, mock_wait, _ = self._run(second_args)
+
+        mock_chapter.assert_not_called()
+        mock_wait.assert_not_called()
+        self.assertEqual(len(self._saved_files()), 3)
+
+    def test_scrape_force_redownloads_cached_chapter(self):
+        os.makedirs(self.chapters_dir)
+        stale_path = os.path.join(self.chapters_dir, "chapter_0001.html")
+        with open(stale_path, "w", encoding="utf-8") as handle:
+            handle.write("stale content")
+
+        args = self._args(force=True, max_chapters=1)
+        _, mock_chapter, mock_wait, _ = self._run(args)
+
+        mock_chapter.assert_called_once_with(self.CHAPTER_1_URL)
+        mock_wait.assert_not_called()
+        self.assertNotIn("stale content", self._read_chapter(1))
+        self.assertIn("The ruined hall", self._read_chapter(1))
+
+    def test_scrape_respects_start_and_max_chapter_filters(self):
+        args = self._args(start_chapter=2, max_chapters=1)
+
+        _, mock_chapter, mock_wait, _ = self._run(args)
+
+        mock_chapter.assert_called_once_with(self.CHAPTER_2_URL)
+        mock_wait.assert_not_called()
+        self.assertEqual(self._saved_files(), ["chapter_0002.html"])
+
+    def test_scrape_stops_after_challenge_and_keeps_saved_chapters(self):
+        challenge = RoyalRoadChallengeError(
+            "challenge page", url=self.CHAPTER_2_URL, status_code=403
+        )
+        args = self._args()
+
+        _, mock_chapter, mock_wait, _ = self._run(
+            args, chapter_side_effect=[self.chapter_html, challenge]
+        )
+
+        self.assertEqual(mock_chapter.call_count, 2)
+        self.assertEqual(mock_wait.call_count, 1)
+        self.assertEqual(self._saved_files(), ["chapter_0001.html"])
+
+    def test_scrape_continues_after_chapter_parse_error(self):
+        args = self._args()
+
+        _, mock_chapter, mock_wait, _ = self._run(
+            args,
+            chapter_side_effect=[
+                RoyalRoadChapterParseError("empty chapter"),
+                self.chapter_html,
+                self.chapter_html,
+            ],
+        )
+
+        self.assertEqual(mock_chapter.call_count, 3)
+        self.assertEqual(mock_wait.call_count, 2)
+        self.assertEqual(
+            self._saved_files(), ["chapter_0002.html", "chapter_0003.html"]
+        )
+
+    def test_scrape_preserves_explicit_metadata_and_cover(self):
+        explicit_cover = os.path.join(self.test_dir, "explicit.jpg")
+        args = self._args(
+            title="Custom Title",
+            author="Custom Author",
+            epub_filename="custom.epub",
+            cover=explicit_cover,
+            max_chapters=1,
+        )
+
+        _, _, _, mock_cover = self._run(args)
+
+        mock_cover.assert_not_called()
+        self.assertEqual(args.title, "Custom Title")
+        self.assertEqual(args.author, "Custom Author")
+        self.assertEqual(args.epub_filename, "custom.epub")
+        self.assertEqual(args.cover, explicit_cover)
+
+    def test_scrape_survives_cover_download_failure(self):
+        args = self._args(max_chapters=1)
+
+        _, _, _, mock_cover = self._run(
+            args, cover_side_effect=RuntimeError("cover unavailable")
+        )
+
+        mock_cover.assert_called_once()
+        self.assertIsNone(args.cover)
+        self.assertEqual(self._saved_files(), ["chapter_0001.html"])
+
+    def test_scrape_forwards_fast_mode_pacing_controls(self):
+        args = self._args(fast=True, delay=0.25, max_chapters=2)
+
+        _, _, mock_wait, _ = self._run(args)
+
+        mock_wait.assert_called_once_with(
+            fast_mode=True, delay=0.25, jitter=None
+        )
+
+    def test_scrape_requires_a_url(self):
+        with self.assertRaises(ValueError):
+            scrape_royalroad(self._args(url=None))

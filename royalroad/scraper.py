@@ -1,6 +1,367 @@
-"""Royal Road download orchestration (scaffold).
+"""Royal Road download orchestration.
 
-M5 will implement the end-to-end flow: fetch the fiction page, parse metadata
-and the chapter index, download chapters with pacing, save files through the
-shared pipeline, and build the EPUB.
+M5.1 implements the end-to-end flow: fetch the fiction page, parse metadata
+and the table of contents, download chapter pages with source-local pacing,
+and save chapters through the shared HTML/EPUB-compatible pipeline.
+
+EPUB assembly is wired in M6.1; this module only produces chapter files.
 """
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+from typing import Optional
+
+# Match the other source orchestrators: Rich spinners use box-drawing and
+# braille glyphs that cp1252 consoles cannot encode.
+if sys.platform == "win32":
+    for _stream in (sys.stdout, sys.stderr):
+        if _stream and hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TaskProgressColumn,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+)
+from rich.table import Table
+
+from epub_builder import get_chapter_filepath, save_chapter_file
+from fetcher import download_cover_image
+from parser import Chapter as SharedChapter
+from parser import ChapterMeta as SharedChapterMeta
+from royalroad.fetcher import (
+    RoyalRoadChallengeError,
+    fetch_chapter_page,
+    fetch_fiction_page,
+    wait_between_chapter_requests,
+)
+from royalroad.parser import (
+    RoyalRoadChapter,
+    RoyalRoadChapterMeta,
+    RoyalRoadChapterNavigation,
+    RoyalRoadNovelInfo,
+    parse_royalroad_chapter,
+    parse_royalroad_chapter_index,
+    parse_royalroad_chapter_navigation,
+    parse_royalroad_fiction_info,
+    parse_royalroad_url,
+)
+from utils import extract_novel_slug, resolve_output_dir, slugify
+
+console = Console(highlight=False)
+logger = logging.getLogger(__name__)
+
+STATUS_CACHED = "[dim]Cached[/dim]"
+STATUS_SAVED = "[green]Saved[/green]"
+STATUS_ERROR = "[red]Error[/red]"
+
+
+def fetch_royalroad_details(
+    url: str,
+) -> tuple[RoyalRoadNovelInfo, list[RoyalRoadChapterMeta]]:
+    """Fetch a fiction page and parse its metadata and reading-order TOC.
+
+    Raises:
+        ValueError: If ``url`` is not a Royal Road fiction/chapter URL.
+        RoyalRoadChallengeError: If Royal Road serves an anti-bot interstitial.
+    """
+    ref = parse_royalroad_url(url)
+    if ref is None:
+        raise ValueError(f"not a Royal Road fiction URL: {url!r}")
+
+    html = fetch_fiction_page(ref.fiction_url)
+    info = parse_royalroad_fiction_info(html, ref.fiction_url)
+    chapters = parse_royalroad_chapter_index(html, info.url)
+    return info, chapters
+
+
+def filter_royalroad_chapters(
+    chapters: list[RoyalRoadChapterMeta],
+    start_chapter: int = 1,
+    max_chapters: int = 0,
+) -> list[RoyalRoadChapterMeta]:
+    """Slice a Royal Road chapter index using the shared 1-based semantics."""
+    result = list(chapters)
+
+    if start_chapter > 1:
+        result = result[max(0, start_chapter - 1):]
+
+    if max_chapters > 0:
+        result = result[:max_chapters]
+
+    return result
+
+
+def _is_chapter_cached(ordinal: int, chapters_dir: str) -> bool:
+    """Return True when a non-empty chapter file already exists."""
+    path = get_chapter_filepath(ordinal, output_dir=chapters_dir)
+    return os.path.isfile(path) and os.path.getsize(path) > 0
+
+
+def _resolve_metadata(
+    args: argparse.Namespace, info: RoyalRoadNovelInfo
+) -> None:
+    """Fill unset title/author/EPUB filename defaults from fiction metadata."""
+    if getattr(args, "title", None) is None and info.title:
+        args.title = info.title
+    if getattr(args, "author", None) is None and info.author:
+        args.author = info.author
+    if getattr(args, "title", None) is None:
+        args.title = info.fiction_slug or "Royal Road Fiction"
+    if getattr(args, "author", None) is None:
+        args.author = "Unknown"
+    if getattr(args, "epub_filename", None) is None:
+        args.epub_filename = f"{slugify(args.title)}.epub"
+
+
+def _resolve_cover(
+    args: argparse.Namespace, info: RoyalRoadNovelInfo
+) -> Optional[str]:
+    """Resolve an explicit cover or download the parsed fiction cover."""
+    explicit_cover = getattr(args, "cover", None)
+    if explicit_cover:
+        return explicit_cover
+    if not info.cover_url:
+        return None
+
+    try:
+        cover_path = download_cover_image(
+            cover_url=info.cover_url,
+            dest_dir=args.output_dir,
+            force=bool(getattr(args, "force", False)),
+        )
+    except Exception as exc:
+        logger.warning("Failed to download Royal Road cover image: %s", exc)
+        return None
+
+    if cover_path and not getattr(args, "cover", None):
+        args.cover = cover_path
+    return cover_path
+
+
+def _to_shared_chapter(
+    chapter: RoyalRoadChapter,
+    navigation: Optional[RoyalRoadChapterNavigation],
+) -> SharedChapter:
+    """Adapt a parsed Royal Road chapter to the shared save/EPUB chapter type."""
+    meta = chapter.meta
+    title = chapter.title or meta.title or f"Chapter {meta.ordinal}"
+    display_title = title or f"Ch. {meta.ordinal}"
+
+    shared_meta = SharedChapterMeta(
+        chapter_id=meta.chapter_id,
+        volume=0,
+        chapter_number=str(meta.ordinal),
+        title=title,
+        raw_title=title,
+        url=meta.chapter_url,
+        is_locked=False,
+    )
+    return SharedChapter(
+        meta=shared_meta,
+        body_html=chapter.body_html,
+        display_title=display_title,
+        ordinal=meta.ordinal,
+        next_url=(navigation.next_url or None) if navigation else None,
+    )
+
+
+def _build_summary_table(rows: list[dict]) -> Table:
+    """Build the end-of-run chapter status table."""
+    table = Table(title="Royal Road Download Summary")
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Chapter")
+    table.add_column("Status")
+
+    for row in rows:
+        table.add_row(
+            str(row["ordinal"]),
+            row["title"],
+            row["status"],
+        )
+    return table
+
+
+def scrape_royalroad(args: argparse.Namespace) -> None:
+    """Download a Royal Road fiction into the shared chapter output layout.
+
+    Expects ``args.url`` to be a Royal Road fiction or chapter URL. Metadata
+    defaults come from the fiction page unless the user supplied explicit CLI
+    values. Existing non-empty chapter files are skipped unless ``--force``.
+    """
+    url = getattr(args, "url", None)
+    if not url:
+        raise ValueError(
+            "A Royal Road fiction URL is required (positional URL or --url)."
+        )
+
+    with console.status(
+        f"[bold cyan]Fetching Royal Road fiction details from {url}...[/bold cyan]",
+        spinner="dots",
+    ):
+        info, all_chapters = fetch_royalroad_details(url)
+
+    _resolve_metadata(args, info)
+    args.output_dir = resolve_output_dir(
+        getattr(args, "output_dir", None),
+        extract_novel_slug(url=info.url, title=args.title),
+    )
+
+    target_chapters = filter_royalroad_chapters(
+        all_chapters,
+        start_chapter=getattr(args, "start_chapter", 1),
+        max_chapters=getattr(args, "max_chapters", 0),
+    )
+    logger.info(
+        "Found %d Royal Road chapter(s). %d selected for download.",
+        len(all_chapters),
+        len(target_chapters),
+    )
+
+    if not target_chapters:
+        logger.warning("No chapters match the selected criteria.")
+        return
+
+    chapters_dir = os.path.join(args.output_dir, "chapters")
+    os.makedirs(chapters_dir, exist_ok=True)
+    _resolve_cover(args, info)
+
+    force = bool(getattr(args, "force", False))
+    lang = getattr(args, "lang", "en")
+    delay = getattr(args, "delay", None)
+    jitter = getattr(args, "jitter", None)
+    fast_mode = bool(getattr(args, "fast", False))
+
+    progress = Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=30),
+        MofNCompleteColumn(),
+        TaskProgressColumn(),
+        TimeElapsedColumn(),
+        TimeRemainingColumn(),
+        console=console,
+        transient=False,
+    )
+    task_id = progress.add_task(
+        "[cyan]Fetching Royal Road chapters...",
+        total=len(target_chapters),
+    )
+
+    rows: list[dict] = []
+    interrupted = False
+
+    console.print()
+    console.print(
+        f"[bold cyan]Royal Road Scraper[/bold cyan] - [italic]{args.title}[/italic]\n"
+        f"[dim]Selected:[/dim] [yellow]{len(target_chapters)}[/yellow]  "
+        f"[dim]|[/dim]  [dim]Output:[/dim] [yellow]{args.output_dir}[/yellow]"
+    )
+    console.print()
+
+    with progress:
+        try:
+            for position, meta in enumerate(target_chapters):
+                progress.update(
+                    task_id,
+                    description=(
+                        f"[cyan]Ch {meta.ordinal:>4}[/cyan] "
+                        f"[dim]{meta.title or 'Untitled'}[/dim]"
+                    ),
+                )
+
+                if not force and _is_chapter_cached(meta.ordinal, chapters_dir):
+                    logger.debug(
+                        "Chapter %s already cached. Skipping.", meta.title
+                    )
+                    rows.append({
+                        "ordinal": meta.ordinal,
+                        "title": meta.title or f"Chapter {meta.ordinal}",
+                        "status": STATUS_CACHED,
+                    })
+                    progress.advance(task_id)
+                    continue
+
+                try:
+                    html = fetch_chapter_page(meta.chapter_url)
+                    chapter = parse_royalroad_chapter(html, meta)
+                    navigation = parse_royalroad_chapter_navigation(
+                        html, meta.chapter_url
+                    )
+                    save_chapter_file(
+                        _to_shared_chapter(chapter, navigation),
+                        output_dir=chapters_dir,
+                        lang=lang,
+                        use_volumes=False,
+                    )
+                    rows.append({
+                        "ordinal": meta.ordinal,
+                        "title": chapter.title or meta.title,
+                        "status": STATUS_SAVED,
+                    })
+                except RoyalRoadChallengeError as exc:
+                    logger.error(
+                        "Royal Road challenge detected at %s: %s",
+                        meta.chapter_url,
+                        exc,
+                    )
+                    rows.append({
+                        "ordinal": meta.ordinal,
+                        "title": meta.title or f"Chapter {meta.ordinal}",
+                        "status": STATUS_ERROR,
+                    })
+                    break
+                except Exception as exc:
+                    logger.error(
+                        "Failed to fetch/parse chapter %s: %s",
+                        meta.title or meta.chapter_url,
+                        exc,
+                    )
+                    rows.append({
+                        "ordinal": meta.ordinal,
+                        "title": meta.title or f"Chapter {meta.ordinal}",
+                        "status": STATUS_ERROR,
+                    })
+
+                progress.advance(task_id)
+
+                # Pace only between chapter requests, never after the last one.
+                if position < len(target_chapters) - 1:
+                    wait_between_chapter_requests(
+                        fast_mode=fast_mode,
+                        delay=delay,
+                        jitter=jitter,
+                    )
+        except KeyboardInterrupt:
+            interrupted = True
+            console.print()
+            logger.warning("Royal Road scrape interrupted by user (Ctrl+C).")
+
+    if interrupted:
+        logger.info(
+            "Stopped early; saved chapters remain available for resume."
+        )
+
+    if rows:
+        console.print()
+        console.print(_build_summary_table(rows))
+
+    saved_count = sum(
+        1 for row in rows if row["status"] == STATUS_SAVED
+    )
+    logger.info(
+        "Saved %d Royal Road chapter(s) to %s.", saved_count, chapters_dir
+    )
