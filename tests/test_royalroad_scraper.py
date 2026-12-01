@@ -13,6 +13,8 @@ from royalroad.fetcher import (
     fetch_chapter_page,
     fetch_fiction_page,
     is_royalroad_challenge_page,
+    resolve_pacing,
+    wait_between_chapter_requests,
 )
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "royalroad"
@@ -211,3 +213,46 @@ class TestRoyalRoadChallengeDetection(unittest.TestCase):
         ):
             with self.assertRaises(requests.exceptions.HTTPError):
                 fetch_chapter_page(self.CHAPTER_URL)
+
+
+class TestRoyalRoadPacing(unittest.TestCase):
+    def test_resolve_pacing_uses_source_defaults(self):
+        self.assertEqual(
+            resolve_pacing(),
+            (config.REQUEST_DELAY, config.REQUEST_JITTER),
+        )
+
+    def test_resolve_pacing_uses_fast_mode_defaults(self):
+        self.assertEqual(
+            resolve_pacing(fast_mode=True),
+            (config.FAST_DELAY, config.FAST_JITTER),
+        )
+
+    def test_explicit_pacing_values_override_mode_defaults(self):
+        self.assertEqual(resolve_pacing(delay=0.0, jitter=0.0), (0.0, 0.0))
+        self.assertEqual(
+            resolve_pacing(fast_mode=True, delay=2.0, jitter=0.25),
+            (2.0, 0.25),
+        )
+        self.assertEqual(
+            resolve_pacing(fast_mode=True, delay=0.0),
+            (0.0, config.FAST_JITTER),
+        )
+
+    @patch("royalroad.fetcher.sleep_with_jitter", return_value=1.25)
+    def test_wait_between_chapter_requests_uses_shared_jitter_sleep(
+        self, mock_sleep
+    ):
+        duration = wait_between_chapter_requests(delay=0.4, jitter=0.1)
+
+        self.assertEqual(duration, 1.25)
+        mock_sleep.assert_called_once_with(0.4, 0.1)
+
+    @patch("royalroad.fetcher.sleep_with_jitter", return_value=0.0)
+    def test_wait_between_chapter_requests_uses_fast_defaults(self, mock_sleep):
+        duration = wait_between_chapter_requests(fast_mode=True)
+
+        self.assertEqual(duration, 0.0)
+        mock_sleep.assert_called_once_with(
+            config.FAST_DELAY, config.FAST_JITTER
+        )

@@ -110,3 +110,20 @@
 ### A2 acceptance evidence
 
 - Status: resolved by user confirmation (defer; add M9 post-M8).
+
+## 2026-12-01 - M4.3 Royal Road pacing integration point
+
+### Decision
+
+- M4.3 adds `resolve_pacing()` and `wait_between_chapter_requests()` in `royalroad/fetcher.py`, reusing the shared `sleep_with_jitter()` helper and `FAST_DELAY`/`FAST_JITTER` semantics.
+- M5.1's chapter loop will call `wait_between_chapter_requests()` after each fetched chapter except the last.
+
+### Reason
+
+- The Royal Road chapter loop itself is introduced in M5.1; wiring pacing directly into a loop before it exists would duplicate or prematurely implement M5 orchestration.
+- Keeping the pacing resolver in the Royal Road fetcher preserves source-local defaults while matching existing CLI fast-mode behavior.
+
+### Consequences
+
+- M4.3 tests verify source defaults, fast-mode defaults, explicit CLI overrides (including `0.0`), and delegation to the shared jitter sleep helper.
+- No Novelight or Fenrir Realm pacing behavior changes.

@@ -23,6 +23,11 @@ RETRY_BACKOFF: float = 2.0
 REQUEST_DELAY: float = 1.5
 REQUEST_JITTER: float = 0.5
 
+# Fast-mode defaults mirror the shared CLI fast semantics (config.FAST_DELAY /
+# config.FAST_JITTER) while keeping Royal Road pacing source-local.
+FAST_DELAY: float = 0.1
+FAST_JITTER: float = 0.05
+
 # Anti-bot/interstitial detection. The live plain-requests 403 is Cloudflare's
 # "Just a moment..." page; these signatures are specific enough to avoid normal
 # fiction/chapter pages. A2/D14 keep the Playwright fallback deferred to M9.

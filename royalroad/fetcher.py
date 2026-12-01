@@ -13,11 +13,15 @@ from typing import Optional
 
 import requests
 
-from fetcher import fetch_page, get_default_session
+from fetcher import fetch_page, get_default_session, sleep_with_jitter
 from royalroad.config import (
     CHALLENGE_HTML_SIGNATURES,
     CHALLENGE_HTTP_STATUSES,
+    FAST_DELAY,
+    FAST_JITTER,
     MAX_RETRIES,
+    REQUEST_DELAY,
+    REQUEST_JITTER,
     RETRY_BACKOFF,
     REQUEST_TIMEOUT,
 )
@@ -166,3 +170,42 @@ def fetch_chapter_page(
         max_retries=max_retries,
         retry_backoff=retry_backoff,
     )
+
+
+def resolve_pacing(
+    fast_mode: bool = False,
+    delay: Optional[float] = None,
+    jitter: Optional[float] = None,
+) -> tuple[float, float]:
+    """Resolve Royal Road chapter-loop delay/jitter values.
+
+    Explicit ``delay``/``jitter`` values win. Otherwise source defaults are used
+    for normal mode and the shared fast-mode defaults for ``fast_mode=True``.
+    """
+    resolved_delay = (
+        delay
+        if delay is not None
+        else (FAST_DELAY if fast_mode else REQUEST_DELAY)
+    )
+    resolved_jitter = (
+        jitter
+        if jitter is not None
+        else (FAST_JITTER if fast_mode else REQUEST_JITTER)
+    )
+    return float(resolved_delay), float(resolved_jitter)
+
+
+def wait_between_chapter_requests(
+    fast_mode: bool = False,
+    delay: Optional[float] = None,
+    jitter: Optional[float] = None,
+) -> float:
+    """Pause between Royal Road chapter fetches using shared jitter handling.
+
+    M5.1 calls this after each fetched chapter except the last. Returns the
+    actual sleep duration reported by the shared fetcher.
+    """
+    resolved_delay, resolved_jitter = resolve_pacing(
+        fast_mode=fast_mode, delay=delay, jitter=jitter
+    )
+    return sleep_with_jitter(resolved_delay, resolved_jitter)
