@@ -65,3 +65,6 @@ docs/
 
 # Browser profiles
 .browser_profile/
+
+#implementation files
+implementation_template.md

@@ -70,7 +70,7 @@ SAMPLE_SERIES_HTML = """
 SERIES_URL = "https://fenrirealm.com/series/absolute-regression"
 
 
-class TestFenrir RealmParser(unittest.TestCase):
+class TestFenrirRealmParser(unittest.TestCase):
     def test_parse_chapter_extracts_title(self):
         ch = parse_fenrirealm_chapter(SAMPLE_CHAPTER_HTML, chapter_number=1, url="https://example.com/1")
         self.assertIsNotNone(ch)
@@ -107,7 +107,7 @@ class TestFenrir RealmParser(unittest.TestCase):
         self.assertFalse(is_end_of_series(SAMPLE_CHAPTER_HTML))
 
 
-class TestFenrir RealmSeriesInfo(unittest.TestCase):
+class TestFenrirRealmSeriesInfo(unittest.TestCase):
     def setUp(self):
         self.info = parse_fenrirealm_series_info(SAMPLE_SERIES_HTML, url=SERIES_URL)
 
@@ -194,7 +194,7 @@ class TestFenrir RealmSeriesInfo(unittest.TestCase):
         self.assertEqual(info.cover_url, "")
 
 
-class TestFenrir RealmNormalizeURL(unittest.TestCase):
+class TestFenrirRealmNormalizeURL(unittest.TestCase):
     def test_full_url_passthrough(self):
         from fenrirealm.parser import _normalize_series_url
         url = "https://fenrirealm.com/series/absolute-regression"
