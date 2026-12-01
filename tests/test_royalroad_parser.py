@@ -1,6 +1,7 @@
 """Tests for the Royal Road package and parser helpers."""
 
 import unittest
+from pathlib import Path
 
 import royalroad
 from royalroad import config
@@ -11,6 +12,12 @@ from royalroad.parser import (
     parse_royalroad_fiction_info,
     parse_royalroad_url,
 )
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "royalroad"
+
+
+def load_fixture(name: str) -> str:
+    return (FIXTURE_DIR / name).read_text(encoding="utf-8")
 
 
 class TestRoyalRoadPackageScaffold(unittest.TestCase):
@@ -165,40 +172,7 @@ class TestRoyalRoadFictionInfoParsing(unittest.TestCase):
         "https://www.royalroad.com/fiction/204902/argent-wings"
         "/chapter/4350007/chapter-1-ruin"
     )
-    FICTION_HTML = """
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <title>Argent Wings | Royal Road</title>
-        <meta name="twitter:title" content="Argent Wings">
-        <meta property="og:image"
-              content="https://www.royalroadcdn.com/public/covers-large/fallback.jpg">
-      </head>
-      <body>
-        <div class="row fic-header">
-          <div class="col-md-3 cover-col">
-            <div class="cover-art-container lightbox-preview">
-              <img class="thumbnail inline-block" data-type="cover" alt="Argent Wings"
-                   src="https://www.royalroadcdn.com/public/covers-large/argent-wings-aaba6fmlrhk.webp?time=1792817084">
-            </div>
-          </div>
-          <div class="fic-title">
-            <h1 class="font-white">Argent Wings</h1>
-            <h4 class="font-white">
-              <span class="small font-white">by </span>
-              <span><a href="/profile/62931" class="font-white">GhostReaper</a></span>
-            </h4>
-          </div>
-        </div>
-        <div class="description">
-          <p>Sylvara always dreaded logging out. Now she can&#x2019;t. Ever.</p>
-          <p>On Earth, she was Sophie, and her life was a cage built
-             from <strong>other people&#x2019;s</strong> expectations.</p>
-          <p>Vaelor intends to test both.</p>
-        </div>
-      </body>
-    </html>
-    """
+    FICTION_HTML = load_fixture("fiction_argent_wings.html")
 
     def test_parses_fiction_metadata(self):
         info = parse_royalroad_fiction_info(self.FICTION_HTML, self.FICTION_URL)
@@ -264,10 +238,10 @@ class TestRoyalRoadFictionInfoParsing(unittest.TestCase):
 
     def test_missing_optional_fields_become_empty_strings(self):
         info = parse_royalroad_fiction_info(
-            "<html><body><h1>Only Title</h1></body></html>", self.FICTION_URL
+            load_fixture("fiction_minimal.html"), self.FICTION_URL
         )
 
-        self.assertEqual(info.title, "Only Title")
+        self.assertEqual(info.title, "Untitled Fiction")
         self.assertEqual(info.author, "")
         self.assertEqual(info.description, "")
         self.assertEqual(info.cover_url, "")
@@ -289,55 +263,8 @@ class TestRoyalRoadFictionInfoParsing(unittest.TestCase):
 
 class TestRoyalRoadChapterIndexParsing(unittest.TestCase):
     FICTION_URL = "https://www.royalroad.com/fiction/204902/argent-wings"
-    TOC_HTML = """
-    <html>
-      <body>
-        <table class="table table-striped">
-          <tbody>
-            <tr class="chapter-row" style="cursor: pointer;">
-              <td>
-                <a href="/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin">
-                  Chapter 1 - Ruin
-                </a>
-              </td>
-              <td class="text-right">
-                <a href="/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin">
-                  <time datetime="2026-11-13T09:47:18.000Z">18 days</time>
-                  ago
-                </a>
-              </td>
-            </tr>
-            <tr class="chapter-row" style="cursor: pointer;">
-              <td>
-                <a href="/fiction/204902/argent-wings/chapter/4350190/chapter-2-beliam">
-                  Chapter 2 - Beliam
-                </a>
-              </td>
-              <td class="text-right">
-                <a href="/fiction/204902/argent-wings/chapter/4350190/chapter-2-beliam">
-                  <time datetime="2026-11-13T10:12:00.000Z">18 days</time>
-                  ago
-                </a>
-              </td>
-            </tr>
-            <tr class="chapter-row" style="cursor: pointer;">
-              <td>
-                <a href="/fiction/204902/argent-wings/chapter/4437800/chapter-20-stargazing">
-                  Chapter 20 - Stargazing
-                </a>
-              </td>
-              <td class="text-right">
-                <a href="/fiction/204902/argent-wings/chapter/4437800/chapter-20-stargazing">
-                  <time datetime="2026-11-29T15:46:15.000Z">2 days</time>
-                  ago
-                </a>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </body>
-    </html>
-    """
+    TOC_HTML = load_fixture("fiction_argent_wings.html")
+    EDGE_TOC_HTML = load_fixture("fiction_toc_edge_cases.html")
 
     def test_parses_rows_in_reading_order_with_first_and_last_urls(self):
         chapters = parse_royalroad_chapter_index(self.TOC_HTML, self.FICTION_URL)
@@ -371,30 +298,69 @@ class TestRoyalRoadChapterIndexParsing(unittest.TestCase):
         self.assertEqual(last.release_text, "2 days ago")
 
     def test_uses_data_url_when_title_anchor_is_missing(self):
-        html = """
-        <table>
-          <tbody>
-            <tr class="chapter-row"
-                data-url="/fiction/204902/argent-wings/chapter/4350190/chapter-2-beliam">
-              <td>Chapter 2 - Beliam</td>
-              <td class="text-right">17 days ago</td>
-            </tr>
-          </tbody>
-        </table>
-        """
-        chapters = parse_royalroad_chapter_index(html, self.FICTION_URL)
+        chapters = parse_royalroad_chapter_index(
+            self.EDGE_TOC_HTML, self.FICTION_URL
+        )
+        chapter = next(c for c in chapters if c.chapter_id == "4350412")
 
-        self.assertEqual(len(chapters), 1)
-        chapter = chapters[0]
-        self.assertEqual(chapter.chapter_id, "4350190")
-        self.assertEqual(chapter.chapter_slug, "chapter-2-beliam")
-        self.assertEqual(chapter.title, "Chapter 2 - Beliam")
-        self.assertEqual(chapter.release_text, "17 days ago")
+        self.assertEqual(chapter.chapter_slug, "chapter-3-on-the-road")
+        self.assertEqual(chapter.title, "Chapter 3 - On the Road")
+        self.assertEqual(chapter.release_text, "")
         self.assertEqual(
             chapter.chapter_url,
             "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350412/chapter-3-on-the-road",
+        )
+
+    def test_deduplicates_duplicate_chapter_links_and_rows(self):
+        chapters = parse_royalroad_chapter_index(
+            self.EDGE_TOC_HTML, self.FICTION_URL
+        )
+        chapter_ids = [chapter.chapter_id for chapter in chapters]
+
+        self.assertEqual(len(chapters), 4)
+        self.assertEqual(chapter_ids.count("4350007"), 1)
+        self.assertEqual(chapters[0].title, "Chapter 1 - Ruin")
+        self.assertEqual([c.ordinal for c in chapters], [1, 2, 3, 4])
+
+    def test_skips_foreign_malformed_and_non_chapter_rows(self):
+        chapters = parse_royalroad_chapter_index(
+            self.EDGE_TOC_HTML, self.FICTION_URL
+        )
+
+        self.assertEqual(
+            [chapter.chapter_id for chapter in chapters],
+            ["4350007", "4350190", "4350412", "4437800"],
+        )
+
+    def test_normalizes_chapter_urls_from_edge_fixture(self):
+        chapters = parse_royalroad_chapter_index(
+            self.EDGE_TOC_HTML, self.FICTION_URL
+        )
+        by_id = {chapter.chapter_id: chapter for chapter in chapters}
+
+        self.assertEqual(
+            by_id["4350190"].chapter_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
             "/chapter/4350190/chapter-2-beliam",
         )
+        self.assertEqual(
+            by_id["4350412"].chapter_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350412/chapter-3-on-the-road",
+        )
+        self.assertEqual(
+            by_id["4437800"].chapter_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4437800/chapter-20-stargazing",
+        )
+
+    def test_returns_empty_list_when_toc_is_absent(self):
+        for html in ("", load_fixture("fiction_minimal.html")):
+            with self.subTest(html_length=len(html)):
+                self.assertEqual(
+                    parse_royalroad_chapter_index(html, self.FICTION_URL), []
+                )
 
     def test_rejects_non_royalroad_fiction_url(self):
         with self.assertRaises(ValueError):
