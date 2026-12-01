@@ -10,7 +10,6 @@ __all__ = ["config", "fetcher", "parser", "scraper"]
 
 
 def __getattr__(name: str):
-	if name in __all__:
-		return import_module(f".{name}", __name__)
-	raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
+    if name in __all__:
+        return import_module(f".{name}", __name__)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

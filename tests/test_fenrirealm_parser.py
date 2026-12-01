@@ -72,7 +72,9 @@ SERIES_URL = "https://fenrirealm.com/series/absolute-regression"
 
 class TestFenrirRealmParser(unittest.TestCase):
     def test_parse_chapter_extracts_title(self):
-        ch = parse_fenrirealm_chapter(SAMPLE_CHAPTER_HTML, chapter_number=1, url="https://example.com/1")
+        ch = parse_fenrirealm_chapter(
+            SAMPLE_CHAPTER_HTML, chapter_number=1, url="https://example.com/1"
+        )
         self.assertIsNotNone(ch)
         self.assertIn("Fall", ch.display_title)
         # Issue 6: Fenrir Realm has no volume concept — flat chapter with volume=0
@@ -82,13 +84,17 @@ class TestFenrirRealmParser(unittest.TestCase):
         self.assertTrue(ch.display_title.startswith("Ch. 1 -"))
 
     def test_parse_chapter_extracts_body(self):
-        ch = parse_fenrirealm_chapter(SAMPLE_CHAPTER_HTML, chapter_number=1, url="https://example.com/1")
+        ch = parse_fenrirealm_chapter(
+            SAMPLE_CHAPTER_HTML, chapter_number=1, url="https://example.com/1"
+        )
         self.assertIsNotNone(ch)
         self.assertIn("dark and stormy", ch.body_html)
         self.assertIn("protagonist", ch.body_html)
 
     def test_parse_chapter_correct_ordinal(self):
-        ch = parse_fenrirealm_chapter(SAMPLE_CHAPTER_HTML, chapter_number=42, url="https://example.com/42")
+        ch = parse_fenrirealm_chapter(
+            SAMPLE_CHAPTER_HTML, chapter_number=42, url="https://example.com/42"
+        )
         self.assertIsNotNone(ch)
         self.assertEqual(ch.ordinal, 42)
 
@@ -169,7 +175,9 @@ class TestFenrirRealmSeriesInfo(unittest.TestCase):
         <body><h1>Test Novel</h1></body>
         </html>
         """
-        info = parse_fenrirealm_series_info(minimal_html, url="https://fenrirealm.com/series/test-novel")
+        info = parse_fenrirealm_series_info(
+            minimal_html, url="https://fenrirealm.com/series/test-novel"
+        )
         self.assertEqual(info.cover_url, "https://example.com/cover.png")
 
     def test_fallback_title_from_og_meta(self):
@@ -180,13 +188,17 @@ class TestFenrirRealmSeriesInfo(unittest.TestCase):
         <body></body>
         </html>
         """
-        info = parse_fenrirealm_series_info(minimal_html, url="https://fenrirealm.com/series/meta-title-novel")
+        info = parse_fenrirealm_series_info(
+            minimal_html, url="https://fenrirealm.com/series/meta-title-novel"
+        )
         self.assertEqual(info.title, "Meta Title Novel")
 
     def test_empty_page_fallback(self):
         """Completely empty page doesn't crash; returns slug as title."""
         empty_html = "<html><body></body></html>"
-        info = parse_fenrirealm_series_info(empty_html, url="https://fenrirealm.com/series/my-series")
+        info = parse_fenrirealm_series_info(
+            empty_html, url="https://fenrirealm.com/series/my-series"
+        )
         self.assertEqual(info.book_id, "my-series")
         self.assertEqual(info.title, "my-series")
         self.assertEqual(info.total_chapters, 0)
@@ -197,11 +209,13 @@ class TestFenrirRealmSeriesInfo(unittest.TestCase):
 class TestFenrirRealmNormalizeURL(unittest.TestCase):
     def test_full_url_passthrough(self):
         from fenrirealm.parser import _normalize_series_url
+
         url = "https://fenrirealm.com/series/absolute-regression"
         self.assertEqual(_normalize_series_url(url), url)
 
     def test_bare_slug_converted(self):
         from fenrirealm.parser import _normalize_series_url
+
         self.assertEqual(
             _normalize_series_url("absolute-regression"),
             "https://fenrirealm.com/series/absolute-regression",
@@ -209,6 +223,7 @@ class TestFenrirRealmNormalizeURL(unittest.TestCase):
 
     def test_series_path_converted(self):
         from fenrirealm.parser import _normalize_series_url
+
         self.assertEqual(
             _normalize_series_url("/series/absolute-regression"),
             "https://fenrirealm.com/series/absolute-regression",
@@ -216,12 +231,17 @@ class TestFenrirRealmNormalizeURL(unittest.TestCase):
 
     def test_chapter_url_normalized_to_series_url(self):
         from fenrirealm.parser import _normalize_series_url
+
         self.assertEqual(
-            _normalize_series_url("https://fenrirealm.com/series/absolute-regression/1"),
+            _normalize_series_url(
+                "https://fenrirealm.com/series/absolute-regression/1"
+            ),
             "https://fenrirealm.com/series/absolute-regression",
         )
         self.assertEqual(
-            _normalize_series_url("https://fenrirealm.com/series/absolute-regression/15/"),
+            _normalize_series_url(
+                "https://fenrirealm.com/series/absolute-regression/15/"
+            ),
             "https://fenrirealm.com/series/absolute-regression",
         )
 
