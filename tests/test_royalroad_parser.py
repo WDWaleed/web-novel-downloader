@@ -4,6 +4,7 @@ import unittest
 
 import royalroad
 from royalroad import config
+from royalroad.parser import parse_royalroad_url
 
 
 class TestRoyalRoadPackageScaffold(unittest.TestCase):
@@ -38,3 +39,115 @@ class TestRoyalRoadPackageScaffold(unittest.TestCase):
             "SELECTOR_CHAPTER_CONTENT",
         ):
             self.assertTrue(getattr(config, name), name)
+
+
+class TestRoyalRoadUrlParsing(unittest.TestCase):
+    FICTION_URL = "https://www.royalroad.com/fiction/204902/argent-wings"
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+
+    def test_parses_fiction_url(self):
+        ref = parse_royalroad_url(self.FICTION_URL)
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.fiction_id, "204902")
+        self.assertEqual(ref.fiction_slug, "argent-wings")
+        self.assertEqual(ref.fiction_url, self.FICTION_URL)
+        self.assertEqual(ref.chapter_id, "")
+        self.assertEqual(ref.chapter_slug, "")
+        self.assertEqual(ref.chapter_url, "")
+        self.assertFalse(ref.is_chapter)
+
+    def test_parses_fiction_url_without_www_and_with_trailing_slash(self):
+        ref = parse_royalroad_url(
+            "http://royalroad.com/fiction/204902/argent-wings/"
+        )
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.fiction_id, "204902")
+        self.assertEqual(ref.fiction_slug, "argent-wings")
+        self.assertEqual(ref.fiction_url, self.FICTION_URL)
+
+    def test_parses_relative_fiction_path(self):
+        ref = parse_royalroad_url("/fiction/204902/argent-wings")
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.fiction_url, self.FICTION_URL)
+
+    def test_parses_protocol_relative_fiction_url(self):
+        ref = parse_royalroad_url("//www.royalroad.com/fiction/204902/argent-wings")
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.fiction_url, self.FICTION_URL)
+
+    def test_ignores_query_string_and_fragment(self):
+        ref = parse_royalroad_url(self.FICTION_URL + "?tab=chapters#top")
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.fiction_url, self.FICTION_URL)
+
+    def test_parses_chapter_url(self):
+        ref = parse_royalroad_url(self.CHAPTER_URL)
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.fiction_id, "204902")
+        self.assertEqual(ref.fiction_slug, "argent-wings")
+        self.assertEqual(ref.chapter_id, "4350007")
+        self.assertEqual(ref.chapter_slug, "chapter-1-ruin")
+        self.assertEqual(ref.chapter_url, self.CHAPTER_URL)
+        self.assertTrue(ref.is_chapter)
+
+    def test_parses_chapter_url_without_slug(self):
+        ref = parse_royalroad_url(
+            "https://www.royalroad.com/fiction/204902/argent-wings/chapter/4350007"
+        )
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.chapter_id, "4350007")
+        self.assertEqual(ref.chapter_slug, "")
+        self.assertEqual(
+            ref.chapter_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings/chapter/4350007",
+        )
+
+    def test_parses_relative_chapter_path_with_trailing_slash(self):
+        ref = parse_royalroad_url(
+            "/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin/"
+        )
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.chapter_id, "4350007")
+        self.assertEqual(ref.chapter_slug, "chapter-1-ruin")
+
+    def test_host_matching_is_case_insensitive(self):
+        ref = parse_royalroad_url(
+            "HTTPS://WWW.ROYALROAD.COM/fiction/204902/argent-wings"
+        )
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.fiction_url, self.FICTION_URL)
+
+    def test_rejects_other_domains(self):
+        for url in (
+            "https://novelight.net/book/ghost-story",
+            "https://fenrirealm.com/series/absolute-regression",
+            "https://evilroyalroad.com/fiction/204902/argent-wings",
+            "https://royalroad.com.evil.com/fiction/204902/argent-wings",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(parse_royalroad_url(url))
+
+    def test_rejects_empty_and_non_http_inputs(self):
+        for url in (
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "mailto:test@example.com",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(parse_royalroad_url(url))
+
+    def test_rejects_malformed_paths(self):
+        for path in (
+            "/fiction/argent-wings/argent-wings",
+            "/fiction/204902",
+            "/fiction/204902/argent-wings/extra",
+            "/fiction/204902/argent-wings/chapter/not-a-number/slug",
+            "/fiction/204902/argent-wings/chapter/4350007/extra/slug",
+            "/fiction/204902/argent-wings/chapters/4350007/slug",
+        ):
+            with self.subTest(path=path):
+                self.assertIsNone(parse_royalroad_url(path))

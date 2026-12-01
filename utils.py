@@ -63,6 +63,7 @@ def extract_novel_slug(
     1. URL slug — parsed from known URL patterns:
        - Novelight: ``/book/<slug>``
        - Fenrir Realm: ``/series/<slug>``
+       - Royal Road: ``/fiction/<fiction_id>/<fiction_slug>``
     2. ``default_slug`` (already-known machine slug, e.g. from config)
     3. ``title`` slugified
     4. Fallback: ``"novel"``
@@ -79,6 +80,10 @@ def extract_novel_slug(
         m_fr = re.search(r"/series/([a-zA-Z0-9_-]+)", clean_url)
         if m_fr:
             return m_fr.group(1).strip()
+        # Royal Road: /fiction/<fiction_id>/<fiction_slug>
+        m_rr = re.search(r"/fiction/\d+/([a-zA-Z0-9_-]+)", clean_url)
+        if m_rr:
+            return m_rr.group(1).strip()
 
     if default_slug:
         return slugify(default_slug)

@@ -339,6 +339,22 @@ class TestScraper(unittest.TestCase):
             extract_novel_slug(url="https://fenrirealm.com/series/my-cool-series"),
             "my-cool-series",
         )
+        # Royal Road URL
+        self.assertEqual(
+            extract_novel_slug(
+                url="https://www.royalroad.com/fiction/204902/argent-wings"
+            ),
+            "argent-wings",
+        )
+        self.assertEqual(
+            extract_novel_slug(
+                url=(
+                    "https://www.royalroad.com/fiction/204902/argent-wings"
+                    "/chapter/4350007/chapter-1-ruin"
+                )
+            ),
+            "argent-wings",
+        )
         # Fallback to default_slug
         self.assertEqual(
             extract_novel_slug(default_slug="my-default-series"),
