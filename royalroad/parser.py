@@ -16,6 +16,8 @@ from bs4 import BeautifulSoup
 
 from royalroad.config import (
     BASE_URL,
+    SELECTOR_CHAPTER_LINK,
+    SELECTOR_CHAPTER_ROWS,
     SELECTOR_FICTION_AUTHOR,
     SELECTOR_FICTION_COVER,
     SELECTOR_FICTION_COVER_FALLBACK,
@@ -67,6 +69,20 @@ class RoyalRoadNovelInfo:
     fiction_slug: str = ""
     total_chapters: int = 0
     first_chapter_url: str = ""
+
+
+@dataclass(frozen=True)
+class RoyalRoadChapterMeta:
+    """One chapter row from a Royal Road fiction table of contents."""
+
+    fiction_id: str
+    fiction_slug: str
+    chapter_id: str
+    chapter_slug: str
+    ordinal: int
+    title: str
+    chapter_url: str
+    release_text: str = ""
 
 
 def parse_royalroad_url(url: str) -> Optional[RoyalRoadUrlRef]:
@@ -219,3 +235,76 @@ def parse_royalroad_fiction_info(html: str, base_url: str) -> RoyalRoadNovelInfo
         fiction_id=ref.fiction_id,
         fiction_slug=ref.fiction_slug,
     )
+
+
+def parse_royalroad_chapter_index(
+    html: str, fiction_url: str
+) -> list[RoyalRoadChapterMeta]:
+    """Parse a fiction page table of contents into reading-order chapters.
+
+    Each row's first cell supplies the chapter title link; rows without a
+    usable title link fall back to the row's ``data-url`` attribute. Rows that
+    do not resolve to a chapter of ``fiction_url`` are skipped, and duplicate
+    chapter IDs keep their first occurrence.
+
+    Raises:
+        ValueError: If ``fiction_url`` is not a Royal Road fiction/chapter URL.
+    """
+    ref = parse_royalroad_url(fiction_url)
+    if ref is None:
+        raise ValueError(f"not a Royal Road fiction URL: {fiction_url!r}")
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    chapters: list[RoyalRoadChapterMeta] = []
+    seen: set[str] = set()
+
+    for row in soup.select(SELECTOR_CHAPTER_ROWS):
+        cells = row.find_all("td")
+        link = (
+            cells[0].select_one(SELECTOR_CHAPTER_LINK)
+            if cells
+            else row.select_one(SELECTOR_CHAPTER_LINK)
+        )
+        href = str(link.get("href") or "") if link is not None else ""
+
+        link_ref = parse_royalroad_url(href) if href else None
+        chapter_ref = link_ref if link_ref and link_ref.is_chapter else None
+        if chapter_ref is None:
+            fallback_href = str(row.get("data-url") or "")
+            chapter_ref = (
+                parse_royalroad_url(fallback_href) if fallback_href else None
+            )
+
+        if (
+            chapter_ref is None
+            or not chapter_ref.is_chapter
+            or chapter_ref.fiction_id != ref.fiction_id
+            or chapter_ref.chapter_id in seen
+        ):
+            continue
+
+        title = _clean_text(link) if chapter_ref is link_ref else ""
+        if not title and cells:
+            title = _clean_text(cells[0])
+
+        release_text = _clean_text(cells[-1]) if len(cells) >= 2 else ""
+        if not release_text:
+            time_node = row.select_one("time")
+            if time_node is not None:
+                release_text = _clean_text(time_node.parent) or _clean_text(time_node)
+
+        seen.add(chapter_ref.chapter_id)
+        chapters.append(
+            RoyalRoadChapterMeta(
+                fiction_id=chapter_ref.fiction_id,
+                fiction_slug=chapter_ref.fiction_slug,
+                chapter_id=chapter_ref.chapter_id,
+                chapter_slug=chapter_ref.chapter_slug,
+                ordinal=len(chapters) + 1,
+                title=title,
+                chapter_url=chapter_ref.chapter_url,
+                release_text=release_text,
+            )
+        )
+
+    return chapters
