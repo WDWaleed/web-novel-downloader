@@ -141,3 +141,22 @@
 
 - These choices match the shared save/EPUB conventions and keep challenge failures fast in the approved no-fallback baseline.
 - M5.3's info/list-only parity should be side-effect-free, matching the Novelight behavior of listing before download.
+
+## 2026-12-01 - Release sequencing: Playwright fallback before v1.1.0
+
+### Decision
+
+- Supersede the post-M8 timing of A2/D14. Execute M6.1 (EPUB integration), then M9.1/M9.2 (fallback architecture and implementation), then the live M6.2 smoke, then M7/M8, then M9.3 validation evidence and the v1.1.0 tag.
+- M9 is part of v1.1.0, not a v1.2.0 follow-up. Do not tag v1.1.0 while live Royal Road requests still return a challenge page.
+- The M6.2 live sample run supplies the manual challenge-validation evidence for M9.3; a second live ask is unnecessary unless code changes after M6.2 invalidate it.
+
+### Reason
+
+- The M1-M5 pipeline is real and tested against captured HTML, but plain requests still receive Cloudflare HTTP 403. M6.2's "run a sample download" gate is unsatisfiable without the fallback, and releasing v1.1.0 as Royal Road support before M9 would ship a non-functional source.
+- The architecture split (requests baseline plus later Playwright fallback) remains valid; only the release order changes.
+
+### Consequences
+
+- M9.1 now depends on M6.1; M9.3's manual evidence comes from M6.2.
+- The tracker and milestone changelog labels move the v1.1.0 tag to M9 completion.
+- No change to the M1-M5 requests-only baseline or Novelight/Fenrir behavior.
