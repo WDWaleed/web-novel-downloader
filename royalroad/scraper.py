@@ -39,7 +39,12 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from epub_builder import get_chapter_filepath, save_chapter_file
+from epub_builder import (
+    build_epub,
+    get_chapter_filepath,
+    get_saved_chapter_files,
+    save_chapter_file,
+)
 from fetcher import download_cover_image
 from parser import Chapter as SharedChapter
 from parser import ChapterMeta as SharedChapterMeta
@@ -361,6 +366,7 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
 
     rows: list[dict] = []
     interrupted = False
+    challenge_detected = False
 
     console.print()
     console.print(
@@ -411,6 +417,7 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                         "status": STATUS_SAVED,
                     })
                 except RoyalRoadChallengeError as exc:
+                    challenge_detected = True
                     logger.error(
                         "Royal Road challenge detected at %s: %s",
                         meta.chapter_url,
@@ -463,3 +470,61 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
     logger.info(
         "Saved %d Royal Road chapter(s) to %s.", saved_count, chapters_dir
     )
+
+    # EPUB phase (shared pipeline). M6.1 keeps Royal Road chapters flat.
+    if getattr(args, "no_epub", False):
+        logger.info("Skipping EPUB creation (--no-epub specified).")
+        return
+
+    if challenge_detected:
+        logger.warning(
+            "EPUB creation skipped because the Royal Road run was interrupted "
+            "by a challenge page. Re-run after the challenge is resolved."
+        )
+        return
+
+    saved_files = get_saved_chapter_files(chapters_dir)
+    if not saved_files:
+        logger.warning(
+            "No chapter files found in %s. EPUB cannot be created.",
+            chapters_dir,
+        )
+        return
+
+    logger.info(
+        "Found %d saved chapter file(s). Generating EPUB...",
+        len(saved_files),
+    )
+    try:
+        with console.status(
+            "[bold green]Compiling EPUB with Pandoc...[/bold green]",
+            spinner="dots",
+        ):
+            epub_path = build_epub(
+                chapter_files=saved_files,
+                output_dir=args.output_dir,
+                epub_filename=args.epub_filename,
+                book_title=args.title,
+                book_author=args.author,
+                book_language=lang,
+                book_description=info.description,
+                cover_image=getattr(args, "cover", None),
+                css_file=getattr(args, "css", None),
+                use_volumes=False,
+            )
+
+        console.print()
+        console.print(
+            Panel(
+                f"[bold green]EPUB created successfully![/bold green]\n\n"
+                f"[dim]Location :[/dim]  [cyan]{epub_path}[/cyan]\n"
+                f"[dim]Chapters :[/dim]  [yellow]{len(saved_files)}[/yellow]",
+                title="[bold green]SUCCESS[/bold green]",
+                border_style="green",
+                padding=(1, 4),
+            )
+        )
+        console.print()
+    except Exception as exc:
+        logger.error("Failed to build EPUB: %s", exc)
+        raise
