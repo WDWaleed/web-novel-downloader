@@ -7,21 +7,29 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 ## [Unreleased]
 
 ### Added
-- None yet.
+
+- Royal Road: M0 planning bootstrap completed with reconnaissance baselines, URL patterns, and primary/fallback selector strategy for the Argent Wings sample recorded in `docs/decisions.md`.
+- Changelog scaffold using Keep a Changelog sections with a per-milestone entry template.
 
 ### Changed
-- None yet.
+
+- Royal Road: confirmed personal-use scraping posture and the default smoke-test URL; implementation remains scoped to publicly visible chapters with no bypass automation.
+- Baseline hygiene: Fenrir Realm package exports and parser test formatting normalized; no behavior change.
 
 ### Tests
-- None yet.
+
+- Added `tests/__init__.py` so `python -m unittest` discovers the full suite; all 111 baseline tests pass on Python 3.13.
 
 ## [v1.0.0] - 2026-12-01
 
 ### Added
+
 - Stable CLI baseline release with Novelight and Fenrir Realm support.
 
 ### Changed
+
 - None.
 
 ### Tests
+
 - Baseline project tests and smoke validations used for release readiness.
