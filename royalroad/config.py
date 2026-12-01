@@ -26,7 +26,7 @@ REQUEST_JITTER: float = 0.5
 # Fiction page selectors (primary + conservative fallbacks).
 SELECTOR_FICTION_TITLE: str = "h1"
 SELECTOR_FICTION_AUTHOR: str = 'h4 a[href^="/profile/"]'
-SELECTOR_FICTION_COVER: str = "div.fiction-cover img"
+SELECTOR_FICTION_COVER: str = 'div.cover-art-container img[data-type="cover"]'
 SELECTOR_FICTION_COVER_FALLBACK: str = "img.thumbnail"
 SELECTOR_FICTION_DESCRIPTION: str = "div.description"
 SELECTOR_FICTION_DESCRIPTION_FALLBACK: str = ".fiction-description"

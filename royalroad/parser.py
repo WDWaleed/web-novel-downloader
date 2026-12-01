@@ -12,7 +12,17 @@ from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
 
-from royalroad.config import BASE_URL
+from bs4 import BeautifulSoup
+
+from royalroad.config import (
+    BASE_URL,
+    SELECTOR_FICTION_AUTHOR,
+    SELECTOR_FICTION_COVER,
+    SELECTOR_FICTION_COVER_FALLBACK,
+    SELECTOR_FICTION_DESCRIPTION,
+    SELECTOR_FICTION_DESCRIPTION_FALLBACK,
+    SELECTOR_FICTION_TITLE,
+)
 
 _FICTION_PATH_RE = re.compile(
     r"/fiction/(?P<fiction_id>\d+)/(?P<fiction_slug>[A-Za-z0-9][A-Za-z0-9_-]*)"
@@ -38,6 +48,25 @@ class RoyalRoadUrlRef:
     def is_chapter(self) -> bool:
         """True when the source URL pointed at a chapter page."""
         return bool(self.chapter_id)
+
+
+@dataclass(frozen=True)
+class RoyalRoadNovelInfo:
+    """Fiction-level metadata parsed from a Royal Road fiction page.
+
+    M2.2 fills ``total_chapters``/``first_chapter_url`` from the TOC parser;
+    metadata parsing leaves them at their empty defaults.
+    """
+
+    url: str
+    title: str
+    author: str = ""
+    description: str = ""
+    cover_url: str = ""
+    fiction_id: str = ""
+    fiction_slug: str = ""
+    total_chapters: int = 0
+    first_chapter_url: str = ""
 
 
 def parse_royalroad_url(url: str) -> Optional[RoyalRoadUrlRef]:
@@ -91,3 +120,102 @@ def parse_royalroad_url(url: str) -> Optional[RoyalRoadUrlRef]:
         )
 
     return None
+
+
+def _clean_text(node) -> str:
+    """Return collapsed, non-breaking-space-free text for a soup node."""
+    if node is None:
+        return ""
+    text = node.get_text(" ", strip=True).replace("\xa0", " ")
+    return " ".join(text.split())
+
+
+def _meta_content(soup: BeautifulSoup, selector: str) -> str:
+    """Read and trim a ``<meta content="...">`` value."""
+    node = soup.select_one(selector)
+    if node is None:
+        return ""
+    return str(node.get("content") or "").strip()
+
+
+def _http_url(base_url: str, raw_url: str) -> str:
+    """Resolve ``raw_url`` against ``base_url``, rejecting non-HTTP schemes."""
+    raw_url = (raw_url or "").strip()
+    if not raw_url:
+        return ""
+    resolved = urljoin(base_url, raw_url)
+    parts = urlsplit(resolved)
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return ""
+    return resolved
+
+
+def _extract_description(soup: BeautifulSoup) -> str:
+    """Plain-text fiction description, one paragraph per block."""
+    node = soup.select_one(SELECTOR_FICTION_DESCRIPTION)
+    if node is None:
+        node = soup.select_one(SELECTOR_FICTION_DESCRIPTION_FALLBACK)
+    if node is None:
+        return ""
+
+    for junk in node.select("script, style"):
+        junk.decompose()
+
+    paragraphs = [_clean_text(paragraph) for paragraph in node.find_all("p")]
+    if not paragraphs:
+        paragraphs = [_clean_text(node)]
+    return "\n\n".join(paragraph for paragraph in paragraphs if paragraph)
+
+
+def parse_royalroad_fiction_info(html: str, base_url: str) -> RoyalRoadNovelInfo:
+    """Parse fiction-level metadata from a Royal Road fiction page.
+
+    ``base_url`` may be the fiction URL or any chapter URL for the same
+    fiction; it supplies the stable fiction identity and the base for relative
+    cover URLs. Missing optional fields (author, description, cover) are
+    returned as empty strings rather than failing the parse.
+
+    Raises:
+        ValueError: If ``base_url`` is not a Royal Road fiction/chapter URL.
+    """
+    ref = parse_royalroad_url(base_url)
+    if ref is None:
+        raise ValueError(f"not a Royal Road fiction URL: {base_url!r}")
+
+    soup = BeautifulSoup(html or "", "html.parser")
+
+    title = _clean_text(soup.select_one(SELECTOR_FICTION_TITLE))
+    if not title:
+        title = _meta_content(soup, 'meta[property="og:title"]')
+    if not title:
+        title = _meta_content(soup, 'meta[name="twitter:title"]')
+    if not title:
+        page_title = _clean_text(soup.title)
+        title = re.sub(r"\s*\|\s*Royal Road\s*$", "", page_title, flags=re.I)
+
+    author_node = soup.select_one(SELECTOR_FICTION_AUTHOR)
+    if author_node is None:
+        author_node = soup.select_one("h4 a[href*='/profile/']")
+    author = _clean_text(author_node)
+    if not author:
+        author = re.sub(r"^by\s+", "", _clean_text(soup.select_one("h4")), flags=re.I)
+
+    cover_node = soup.select_one(SELECTOR_FICTION_COVER)
+    if cover_node is None:
+        cover_node = soup.select_one(SELECTOR_FICTION_COVER_FALLBACK)
+    cover_raw = ""
+    if cover_node is not None:
+        cover_raw = str(cover_node.get("src") or cover_node.get("data-src") or "")
+    if not cover_raw:
+        cover_raw = _meta_content(soup, 'meta[property="og:image"]')
+    cover_url = _http_url(ref.fiction_url, cover_raw)
+
+    return RoyalRoadNovelInfo(
+        url=ref.fiction_url,
+        title=title,
+        author=author,
+        description=_extract_description(soup),
+        cover_url=cover_url,
+        fiction_id=ref.fiction_id,
+        fiction_slug=ref.fiction_slug,
+    )

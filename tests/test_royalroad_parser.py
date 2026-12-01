@@ -4,7 +4,11 @@ import unittest
 
 import royalroad
 from royalroad import config
-from royalroad.parser import parse_royalroad_url
+from royalroad.parser import (
+    RoyalRoadNovelInfo,
+    parse_royalroad_fiction_info,
+    parse_royalroad_url,
+)
 
 
 class TestRoyalRoadPackageScaffold(unittest.TestCase):
@@ -151,3 +155,131 @@ class TestRoyalRoadUrlParsing(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertIsNone(parse_royalroad_url(path))
+
+
+class TestRoyalRoadFictionInfoParsing(unittest.TestCase):
+    FICTION_URL = "https://www.royalroad.com/fiction/204902/argent-wings"
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+    FICTION_HTML = """
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Argent Wings | Royal Road</title>
+        <meta name="twitter:title" content="Argent Wings">
+        <meta property="og:image"
+              content="https://www.royalroadcdn.com/public/covers-large/fallback.jpg">
+      </head>
+      <body>
+        <div class="row fic-header">
+          <div class="col-md-3 cover-col">
+            <div class="cover-art-container lightbox-preview">
+              <img class="thumbnail inline-block" data-type="cover" alt="Argent Wings"
+                   src="https://www.royalroadcdn.com/public/covers-large/argent-wings-aaba6fmlrhk.webp?time=1792817084">
+            </div>
+          </div>
+          <div class="fic-title">
+            <h1 class="font-white">Argent Wings</h1>
+            <h4 class="font-white">
+              <span class="small font-white">by </span>
+              <span><a href="/profile/62931" class="font-white">GhostReaper</a></span>
+            </h4>
+          </div>
+        </div>
+        <div class="description">
+          <p>Sylvara always dreaded logging out. Now she can&#x2019;t. Ever.</p>
+          <p>On Earth, she was Sophie, and her life was a cage built
+             from <strong>other people&#x2019;s</strong> expectations.</p>
+          <p>Vaelor intends to test both.</p>
+        </div>
+      </body>
+    </html>
+    """
+
+    def test_parses_fiction_metadata(self):
+        info = parse_royalroad_fiction_info(self.FICTION_HTML, self.FICTION_URL)
+
+        self.assertIsInstance(info, RoyalRoadNovelInfo)
+        self.assertEqual(info.url, self.FICTION_URL)
+        self.assertEqual(info.title, "Argent Wings")
+        self.assertEqual(info.author, "GhostReaper")
+        self.assertEqual(
+            info.description,
+            "Sylvara always dreaded logging out. Now she can\u2019t. Ever.\n\n"
+            "On Earth, she was Sophie, and her life was a cage built "
+            "from other people\u2019s expectations.\n\n"
+            "Vaelor intends to test both.",
+        )
+        self.assertEqual(
+            info.cover_url,
+            "https://www.royalroadcdn.com/public/covers-large/"
+            "argent-wings-aaba6fmlrhk.webp?time=1792817084",
+        )
+        self.assertEqual(info.fiction_id, "204902")
+        self.assertEqual(info.fiction_slug, "argent-wings")
+        self.assertEqual(info.total_chapters, 0)
+        self.assertEqual(info.first_chapter_url, "")
+
+    def test_chapter_url_is_accepted_as_base_url(self):
+        info = parse_royalroad_fiction_info(self.FICTION_HTML, self.CHAPTER_URL)
+
+        self.assertEqual(info.url, self.FICTION_URL)
+        self.assertEqual(info.fiction_id, "204902")
+        self.assertEqual(info.fiction_slug, "argent-wings")
+
+    def test_normalizes_protocol_relative_and_relative_cover_urls(self):
+        for raw, expected in (
+            ("//cdn.example.com/cover.jpg", "https://cdn.example.com/cover.jpg"),
+            ("/covers/cover.jpg", "https://www.royalroad.com/covers/cover.jpg"),
+        ):
+            with self.subTest(raw=raw):
+                html = self.FICTION_HTML.replace(
+                    "https://www.royalroadcdn.com/public/covers-large/"
+                    "argent-wings-aaba6fmlrhk.webp?time=1792817084",
+                    raw,
+                )
+                info = parse_royalroad_fiction_info(html, self.FICTION_URL)
+                self.assertEqual(info.cover_url, expected)
+
+    def test_falls_back_to_meta_tags_when_primary_nodes_are_missing(self):
+        html = """
+        <html>
+          <head>
+            <meta property="og:title" content="Fallback Title">
+            <meta property="og:image" content="//cdn.example.com/fallback.jpg">
+          </head>
+          <body></body>
+        </html>
+        """
+        info = parse_royalroad_fiction_info(html, self.FICTION_URL)
+
+        self.assertEqual(info.title, "Fallback Title")
+        self.assertEqual(info.cover_url, "https://cdn.example.com/fallback.jpg")
+        self.assertEqual(info.author, "")
+        self.assertEqual(info.description, "")
+
+    def test_missing_optional_fields_become_empty_strings(self):
+        info = parse_royalroad_fiction_info(
+            "<html><body><h1>Only Title</h1></body></html>", self.FICTION_URL
+        )
+
+        self.assertEqual(info.title, "Only Title")
+        self.assertEqual(info.author, "")
+        self.assertEqual(info.description, "")
+        self.assertEqual(info.cover_url, "")
+
+    def test_falls_back_to_document_title(self):
+        info = parse_royalroad_fiction_info(
+            "<html><head><title>Argent Wings | Royal Road</title></head></html>",
+            self.FICTION_URL,
+        )
+
+        self.assertEqual(info.title, "Argent Wings")
+
+    def test_rejects_non_royalroad_base_url(self):
+        with self.assertRaises(ValueError):
+            parse_royalroad_fiction_info(
+                self.FICTION_HTML, "https://novelight.net/book/ghost-story"
+            )
