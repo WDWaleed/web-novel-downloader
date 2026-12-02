@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.1.0] - 2026-12-02
+
+Royal Road is now a first-class source alongside Novelight and Fenrir Realm, with metadata/TOC/chapter parsing, flat-chapter EPUB generation, source-local pacing, seedable resume, and a persistent Playwright fallback for Cloudflare challenges.
+
 ### Added
 
+- **M9 — Royal Road Playwright challenge fallback (`a06abe8`, `2af9e08`, `29f239f`):**
+  - Added a source-local browser fallback in `royalroad/fetcher.py`: a lazily launched persistent context, challenge polling with the Royal Road content selectors, typed challenge/timeout errors, navigation-failure tolerance, and `atexit` cleanup. The profile lives in `.rr_browser_profile/`, separate from Fenrir Realm.
+  - `fetch_fiction_page()` and `fetch_chapter_page()` now accept `fallback` and `headless` keywords. Direct API calls remain requests-only by default; a detected challenge is retried through Playwright only when `fallback=True`.
+  - Added `BROWSER_HEADLESS`, `BROWSER_TIMEOUT_MS`, `BROWSER_CHALLENGE_POLL_SECONDS`, `BROWSER_PROFILE_DIR`, and `BROWSER_READY_SELECTORS` to `royalroad/config.py`.
+  - Added `--rr-fallback` / `--no-rr-fallback` (default enabled for the CLI) and `--rr-headless` / `--no-rr-headless` (default headed). The flags flow through `scrape_royalroad()`, `fetch_royalroad_details()`, and the `--info` adapter path.
+  - If the browser path still sees a challenge or cannot reach content before timeout, the adapter raises the M4 typed errors rather than returning challenge HTML. Browser exceptions are wrapped as `RoyalRoadFetchError`.
 - **M6 — Royal Road EPUB integration and live smoke validation (`dae35b5`, `3b879ea`):**
   - Wired Royal Road chapter output into the shared Pandoc EPUB pipeline. After the chapter loop, `scrape_royalroad()` collects saved `chapter_XXXX.html` files in deterministic order and calls `build_epub()` with flat-volume layout, parsed title/author/description, the resolved cover, language, and the caller's CSS setting.
   - `--no-epub` skips EPUB assembly. A run interrupted by a challenge also skips assembly with an explicit warning so a partial book is not presented as complete; an empty chapter directory is handled the same way.
@@ -46,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **M9 — Playwright fallback moved into the v1.1.0 release gate (`fb5ad71`, `a06abe8`, `29f239f`):** Superseded the post-M8 D14 timing: M9.1/M9.2 run after M6.1 and before the live M6.2 smoke, and v1.1.0 is tagged only after M9. The requests-only baseline remains intact for direct API callers and `--no-rr-fallback`. Challenges now have an approved escape hatch instead of blocking live Royal Road use.
 - **M8 — Royal Road documentation and release readiness (`53d129f`, `8dbaf93`):** README now presents Royal Road as a first-class source with `--source auto` behavior, info/list-only/download examples, fallback flags, source-local pacing notes, output layout, and updated project/test structure. Added `docs/royalroad_support.md` with quick usage, EPUB/resume behavior, pacing, Playwright fallback and profile details, troubleshooting, and known limitations. Release verification ran the full 210-test suite plus live Novelight info, Fenrir Realm info, and Royal Road 21-chapter list-only smokes; the M6.2 three-chapter EPUB remained the manual Royal Road validation. README Novelight examples were corrected to a currently valid URL. Recorded constraints: Playwright is required for Fenrir and the Royal Road fallback; challenge timeouts abort without building a partial EPUB; Royal Road filenames use TOC position; Novelight-only controls such as `--volumes`, `--free-only`, and `--build-only` do not apply to Royal Road.
 - **M6 — Royal Road downloads now produce an EPUB by default (`dae35b5`):** Royal Road uses the same Pandoc/EPUB path as the existing sources instead of stopping at chapter files. Novelight and Fenrir Realm behavior is unchanged. EPUB creation is skipped for challenge-interrupted runs and when `--no-epub` is passed.
 - **M5 — Royal Road routing and source-local pacing (`e067823`, `d6f5ee1`):** Extended `--source` and `detect_source()` with `royalroad`, dispatched Royal Road URLs from the shared CLI, and routed `--info` through the Royal Road adapter. Novelight and Fenrir Realm behavior is unchanged. Royal Road no longer inherits Novelight's resolved CLI delay/jitter defaults; its orchestrator owns normal/fast pacing resolution. `--list-only` is side-effect-free for Royal Road, and EPUB assembly remains deferred to M6.1.
@@ -58,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **M9 — Challenge fallback and CLI coverage (`2af9e08`, `29f239f`):** Added tests for fallback-enabled fiction/chapter challenge retries, HTTP 403 fallback, disabled-fallback typed errors, headless forwarding, browser-ready content, browser-still-blocked challenge errors, browser timeout errors, and propagation of browser challenge failures. Added CLI flag/default tests and info-path fallback forwarding. Acceptance `tests.test_royalroad_parser` + `tests.test_royalroad_scraper`: **94 tests**; full suite: **210 tests**. Live validation: requests hit the Cloudflare challenge, the fallback completed the M6.2 three-chapter download/EPUB and the M8.2 21-chapter list-only smoke.
 - **M7 — Multi-source routing and Royal Road failure-mode hardening (`caa4dc9`, `1300117`):**
   - Added a routing precedence matrix covering auto-detected Royal Road chapter URLs, explicit `--source` overrides that conflict with the URL family, and Fenrir/Royal Road dispatch isolation. Added a TOC regression test proving rows without any chapter URL are skipped and remaining ordinals stay compact.
   - Added a challenge-signature regression test that exercises every configured signature case-insensitively, plus a fallback failure test proving an enabled browser fallback still propagates a typed `RoyalRoadChallengeError` instead of returning challenge HTML.
@@ -102,5 +114,6 @@ First stable CLI release with Novelight and Fenrir Realm support. This release e
 - Added parser, fetcher, scraper, EPUB, and watermark test coverage, including a watermark batch audit tool for chapters 11–40 that verified 58 stripped markers with zero residual leaks.
 - Fenrir Realm parser tests run against captured HTML fixtures without a browser; EPUB builder tests cover TOC depth, metadata, cover handling, and deterministic chapter ordering.
 
-[Unreleased]: https://github.com/WDWaleed/Novelight-WN-Downloader/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/WDWaleed/Novelight-WN-Downloader/compare/v1.1.0...HEAD
+[v1.1.0]: https://github.com/WDWaleed/Novelight-WN-Downloader/releases/tag/v1.1.0
 [v1.0.0]: https://github.com/WDWaleed/Novelight-WN-Downloader/releases/tag/v1.0.0
