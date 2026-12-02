@@ -320,6 +320,38 @@ class TestRoyalRoadChapterIndexParsing(unittest.TestCase):
             "/chapter/4350412/chapter-3-on-the-road",
         )
 
+    def test_skips_rows_without_any_chapter_url(self):
+        html = """
+        <table>
+          <tbody>
+            <tr>
+              <td data-order="1">
+                <a href="/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin">
+                  Chapter 1 - Ruin
+                </a>
+              </td>
+            </tr>
+            <tr>
+              <td data-order="2"><span>Chapter 2 - Missing Link</span></td>
+            </tr>
+            <tr>
+              <td data-order="3">
+                <a href="/fiction/204902/argent-wings/chapter/4350412/chapter-3-on-the-road">
+                  Chapter 3 - On the Road
+                </a>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        """
+        chapters = parse_royalroad_chapter_index(html, self.FICTION_URL)
+
+        self.assertEqual(
+            [chapter.chapter_id for chapter in chapters],
+            ["4350007", "4350412"],
+        )
+        self.assertEqual([chapter.ordinal for chapter in chapters], [1, 2])
+
     def test_deduplicates_duplicate_chapter_links_and_rows(self):
         chapters = parse_royalroad_chapter_index(
             self.EDGE_TOC_HTML, self.FICTION_URL

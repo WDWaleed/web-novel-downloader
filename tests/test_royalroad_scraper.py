@@ -147,6 +147,15 @@ class TestRoyalRoadChallengeDetection(unittest.TestCase):
 
         self.assertTrue(is_royalroad_challenge_page(challenge_html))
 
+    def test_detects_every_configured_challenge_signature(self):
+        for signature in config.CHALLENGE_HTML_SIGNATURES:
+            with self.subTest(signature=signature):
+                self.assertTrue(
+                    is_royalroad_challenge_page(
+                        f"<html><body>{signature}</body></html>"
+                    )
+                )
+
     def test_normal_pages_are_not_challenges(self):
         for fixture_name in (
             "fiction_argent_wings.html",
@@ -306,6 +315,29 @@ class TestRoyalRoadBrowserFallback(unittest.TestCase):
                 fetch_fiction_page(self.FICTION_URL)
 
         mock_browser.assert_not_called()
+
+    def test_enabled_fallback_propagates_browser_challenge_failure(self):
+        browser_error = RoyalRoadChallengeError(
+            "still blocked", url=self.CHAPTER_URL, status_code=403
+        )
+        with (
+            patch(
+                "royalroad.fetcher.get_default_session",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "royalroad.fetcher.fetch_page",
+                return_value=load_fixture("challenge_cloudflare.html"),
+            ),
+            patch(
+                "royalroad.fetcher._fetch_with_browser",
+                side_effect=browser_error,
+            ),
+        ):
+            with self.assertRaises(RoyalRoadChallengeError) as raised:
+                fetch_chapter_page(self.CHAPTER_URL, fallback=True)
+
+        self.assertIs(raised.exception, browser_error)
 
     def test_browser_helper_returns_content_once_ready(self):
         page = MagicMock()
