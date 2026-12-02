@@ -175,7 +175,7 @@ Royal Road resolves its own pacing defaults: `1.5s` delay / `0.5s` jitter normal
 #### Download with High Throughput (`--fast`)
 
 ```powershell
-python scraper.py "https://novelight.net/book/ghost-story" --fast
+python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you" --fast
 ```
 
 #### Download a Specific Chapter Range
@@ -207,10 +207,10 @@ If Royal Road serves a Cloudflare challenge, a headed browser opens by default. 
 
 ```powershell
 # Download only Volume 1
-python scraper.py "https://novelight.net/book/ghost-story" --volumes 1
+python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you" --volumes 1
 
 # Download Volumes 1 and 2
-python scraper.py "https://novelight.net/book/ghost-story" --volumes 1,2
+python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you" --volumes 1,2
 ```
 
 #### Resume an Interrupted Download
@@ -218,7 +218,7 @@ python scraper.py "https://novelight.net/book/ghost-story" --volumes 1,2
 Cached chapters are automatically detected on disk and skipped:
 
 ```powershell
-python scraper.py "https://novelight.net/book/ghost-story"
+python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you"
 ```
 
 #### Rebuild EPUB from Existing Saved Files
@@ -226,7 +226,7 @@ python scraper.py "https://novelight.net/book/ghost-story"
 Recompile an EPUB at any time without fetching from the web:
 
 ```powershell
-python scraper.py "https://novelight.net/book/ghost-story" --build-only
+python scraper.py "https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you" --build-only
 ```
 
 #### Provide Custom Metadata & Overrides

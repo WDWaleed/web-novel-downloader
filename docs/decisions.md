@@ -196,3 +196,22 @@
 
 - M6.2 acceptance passes.
 - Per the amended sequencing, this live run also supplies the manual challenge-validation evidence for M9.3. Record the final M9.3 outcome after M8.
+
+## 2026-12-02 - M8.2 Release readiness verification
+
+### Verification
+
+- Full suite: **210 tests**, all passing.
+- Novelight smoke: `python scraper.py --info https://novelight.net/book/shut-up-malevolent-dragon-i-dont-want-to-have-any-more-children-with-you` exited 0 and rendered metadata plus download guidance.
+- Fenrir Realm smoke: `python scraper.py --info https://fenrirealm.com/series/absolute-regression` exited 0 and rendered metadata plus download guidance.
+- Royal Road smoke: `python scraper.py --list-only https://www.royalroad.com/fiction/204902/argent-wings` exited 0 and listed all 21 chapters in reading order.
+- Royal Road end-to-end smoke from M6.2 produced a three-chapter EPUB and passed the user's manual checklist.
+- README examples were corrected to use a currently valid Novelight URL, and `docs/royalroad_support.md` documents setup, fallback flags, pacing, output layout, and troubleshooting.
+
+### Known limitations
+
+- Playwright and its Chromium engine are required for Fenrir Realm and for the Royal Road challenge fallback. The Royal Road fallback defaults to a headed browser so a one-time Cloudflare check can be completed.
+- Cloudflare behavior can change. If the browser path cannot reach non-challenge content, the run raises a typed challenge error and does not build an EPUB from the partial run.
+- Royal Road chapter file names and EPUB ordering use the TOC position, not the number embedded in the chapter title.
+- Novelight-only controls such as `--volumes`, `--free-only`, and `--build-only` are not implemented for Royal Road. Use `--start`, `--max-chapters`, `--list-only`, and `--no-epub` instead.
+- Live smoke coverage depends on the external sites; the deterministic release gate is the 210-test suite plus the recorded manual EPUB validation.
