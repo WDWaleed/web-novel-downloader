@@ -348,11 +348,17 @@ def display_novel_info(info: NovelInfo, chapters: Optional[list[ChapterMeta]] = 
     console.print()
 
 
-def display_novel_info_flow(url_or_slug: str) -> None:
+def display_novel_info_flow(
+    url_or_slug: str,
+    *,
+    rr_fallback: bool = False,
+    rr_headless: Optional[bool] = None,
+) -> None:
     """Fetch and display novel details with rich progress spinner.
 
     Dispatches Fenrir Realm and Royal Road URLs to their source adapters;
-    Novelight remains the default flow.
+    Novelight remains the default flow. ``rr_fallback``/``rr_headless`` apply
+    only to the Royal Road adapter.
     """
     source = detect_source(url_or_slug)
     if source == "fenrirealm":
@@ -367,7 +373,11 @@ def display_novel_info_flow(url_or_slug: str) -> None:
 
     if source == "royalroad":
         from royalroad.scraper import display_royalroad_info_flow
-        display_royalroad_info_flow(url_or_slug)
+        display_royalroad_info_flow(
+            url_or_slug,
+            fallback=rr_fallback,
+            headless=rr_headless,
+        )
         return
 
     canonical_url = normalize_novel_url(url_or_slug)
@@ -590,6 +600,24 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Fetch and display chapter index table, then exit",
     )
     parser.add_argument(
+        "--rr-fallback",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Use Playwright when Royal Road returns a challenge page "
+            "(default: enabled; use --no-rr-fallback for requests-only)"
+        ),
+    )
+    parser.add_argument(
+        "--rr-headless",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Run the Royal Road fallback browser headless "
+            "(default: headed so a challenge can be solved once)"
+        ),
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -728,7 +756,11 @@ def scrape_novel(args: argparse.Namespace) -> None:
         if source == "fenrirealm" and "fenrirealm.com" not in target_url:
             from fenrirealm.parser import _normalize_series_url
             target_url = _normalize_series_url(target_url)
-        display_novel_info_flow(target_url)
+        display_novel_info_flow(
+            target_url,
+            rr_fallback=bool(getattr(args, "rr_fallback", False)),
+            rr_headless=getattr(args, "rr_headless", None),
+        )
         return
 
     # Dispatch to Fenrir Realm scraper if --source=fenrirealm

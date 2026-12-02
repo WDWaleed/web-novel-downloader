@@ -86,6 +86,17 @@ class TestScraper(unittest.TestCase):
         self.assertIsNone(args.title)
         self.assertIsNone(args.author)
         self.assertIsNone(args.epub_filename)
+        self.assertTrue(args.rr_fallback)
+        self.assertFalse(args.rr_headless)
+
+    def test_parse_arguments_royalroad_browser_flags(self):
+        args = parse_arguments(["--no-rr-fallback", "--rr-headless"])
+        self.assertFalse(args.rr_fallback)
+        self.assertTrue(args.rr_headless)
+
+        args = parse_arguments(["--rr-fallback", "--no-rr-headless"])
+        self.assertTrue(args.rr_fallback)
+        self.assertFalse(args.rr_headless)
 
     def test_parse_arguments_metadata_explicit(self):
         args = parse_arguments([
@@ -307,7 +318,11 @@ class TestScraper(unittest.TestCase):
     def test_scrape_novel_info_flow_called(self, mock_display_flow):
         args = parse_arguments(["--info", "https://novelight.net/book/my-slug"])
         scrape_novel(args)
-        mock_display_flow.assert_called_once_with("https://novelight.net/book/my-slug")
+        mock_display_flow.assert_called_once_with(
+            "https://novelight.net/book/my-slug",
+            rr_fallback=True,
+            rr_headless=False,
+        )
 
     def test_slugify(self):
         self.assertEqual(slugify("Hello World!"), "hello-world")
@@ -594,9 +609,11 @@ class TestScraper(unittest.TestCase):
         from scraper import display_novel_info_flow
 
         url = "https://www.royalroad.com/fiction/204902/argent-wings"
-        display_novel_info_flow(url)
+        display_novel_info_flow(url, rr_fallback=True, rr_headless=True)
 
-        mock_display_royalroad.assert_called_once_with(url)
+        mock_display_royalroad.assert_called_once_with(
+            url, fallback=True, headless=True
+        )
 
     @patch("scraper.fetch_novel_details")
     def test_display_novel_info_flow_uses_novelight_for_novelight_urls(self, mock_fetch_details):
@@ -652,7 +669,9 @@ class TestScraper(unittest.TestCase):
         # 1. Positional / flag URL auto-detected
         args = parse_arguments(["--info", url])
         scrape_novel(args)
-        mock_display_royalroad.assert_called_once_with(url)
+        mock_display_royalroad.assert_called_once_with(
+            url, fallback=True, headless=False
+        )
 
         # 2. Explicit royalroad source with bare --info uses the sample URL
         mock_display_royalroad.reset_mock()
@@ -660,7 +679,21 @@ class TestScraper(unittest.TestCase):
         scrape_novel(args)
         mock_display_royalroad.assert_called_once()
         self.assertIn(
-            "royalroad.com", mock_display_royalroad.call_args[0][0]
+            "royalroad.com", mock_display_royalroad.call_args.args[0]
+        )
+        self.assertTrue(
+            mock_display_royalroad.call_args.kwargs["fallback"]
+        )
+        self.assertFalse(
+            mock_display_royalroad.call_args.kwargs["headless"]
+        )
+
+        # 3. --no-rr-fallback is forwarded for info lookups
+        mock_display_royalroad.reset_mock()
+        args = parse_arguments(["--info", url, "--no-rr-fallback"])
+        scrape_novel(args)
+        self.assertFalse(
+            mock_display_royalroad.call_args.kwargs["fallback"]
         )
 
     @patch("scraper.fetch_novel_details")

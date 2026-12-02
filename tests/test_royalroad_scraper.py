@@ -16,6 +16,7 @@ from royalroad import config
 from royalroad.fetcher import (
     RoyalRoadChallengeError,
     RoyalRoadFetchError,
+    _fetch_with_browser,
     fetch_chapter_page,
     fetch_fiction_page,
     is_royalroad_challenge_page,
@@ -229,6 +230,161 @@ class TestRoyalRoadChallengeDetection(unittest.TestCase):
                 fetch_chapter_page(self.CHAPTER_URL)
 
 
+class TestRoyalRoadBrowserFallback(unittest.TestCase):
+    FICTION_URL = "https://www.royalroad.com/fiction/204902/argent-wings"
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350007/chapter-1-ruin"
+    )
+
+    def test_fiction_challenge_falls_back_when_enabled(self):
+        with (
+            patch(
+                "royalroad.fetcher.get_default_session",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "royalroad.fetcher.fetch_page",
+                return_value=load_fixture("challenge_cloudflare.html"),
+            ),
+            patch(
+                "royalroad.fetcher._fetch_with_browser",
+                return_value="<html>rendered</html>",
+            ) as mock_browser,
+        ):
+            html = fetch_fiction_page(self.FICTION_URL, fallback=True)
+
+        self.assertEqual(html, "<html>rendered</html>")
+        mock_browser.assert_called_once_with(
+            self.FICTION_URL,
+            timeout_ms=config.BROWSER_TIMEOUT_MS,
+            headless=config.BROWSER_HEADLESS,
+        )
+
+    def test_http_403_falls_back_and_forwards_headless_override(self):
+        response = requests.Response()
+        response.status_code = 403
+        response.url = self.CHAPTER_URL
+        response._content = b"<html><body>Forbidden</body></html>"
+        error = requests.exceptions.HTTPError(response=response)
+
+        with (
+            patch(
+                "royalroad.fetcher.get_default_session",
+                return_value=MagicMock(),
+            ),
+            patch("royalroad.fetcher.fetch_page", side_effect=error),
+            patch(
+                "royalroad.fetcher._fetch_with_browser",
+                return_value="<html>rendered</html>",
+            ) as mock_browser,
+        ):
+            html = fetch_chapter_page(
+                self.CHAPTER_URL, fallback=True, headless=True
+            )
+
+        self.assertEqual(html, "<html>rendered</html>")
+        mock_browser.assert_called_once_with(
+            self.CHAPTER_URL,
+            timeout_ms=config.BROWSER_TIMEOUT_MS,
+            headless=True,
+        )
+
+    def test_disabled_fallback_keeps_typed_challenge_error(self):
+        with (
+            patch(
+                "royalroad.fetcher.get_default_session",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "royalroad.fetcher.fetch_page",
+                return_value=load_fixture("challenge_cloudflare.html"),
+            ),
+            patch("royalroad.fetcher._fetch_with_browser") as mock_browser,
+        ):
+            with self.assertRaises(RoyalRoadChallengeError):
+                fetch_fiction_page(self.FICTION_URL)
+
+        mock_browser.assert_not_called()
+
+    def test_browser_helper_returns_content_once_ready(self):
+        page = MagicMock()
+        page.content.return_value = load_fixture("fiction_argent_wings.html")
+        context = MagicMock()
+        context.new_page.return_value = page
+
+        with (
+            patch(
+                "royalroad.fetcher._get_browser_context",
+                return_value=context,
+            ) as mock_context,
+            patch(
+                "royalroad.fetcher._browser_has_ready_content",
+                return_value=True,
+            ),
+        ):
+            html = _fetch_with_browser(
+                self.FICTION_URL, timeout_ms=1000, headless=True
+            )
+
+        self.assertIn("Argent Wings", html)
+        mock_context.assert_called_once_with(True)
+        page.goto.assert_called_once_with(
+            self.FICTION_URL,
+            wait_until="domcontentloaded",
+            timeout=1000,
+        )
+        page.close.assert_called_once_with()
+
+    def test_browser_helper_raises_challenge_when_still_blocked(self):
+        page = MagicMock()
+        page.content.return_value = load_fixture("challenge_cloudflare.html")
+        context = MagicMock()
+        context.new_page.return_value = page
+
+        with (
+            patch(
+                "royalroad.fetcher._get_browser_context",
+                return_value=context,
+            ),
+            patch(
+                "royalroad.fetcher._browser_has_ready_content",
+                return_value=False,
+            ),
+        ):
+            with self.assertRaises(RoyalRoadChallengeError) as raised:
+                _fetch_with_browser(
+                    self.FICTION_URL, timeout_ms=0, headless=False
+                )
+
+        self.assertIn("challenge", str(raised.exception))
+        page.close.assert_called_once_with()
+
+    def test_browser_helper_times_out_with_typed_error(self):
+        page = MagicMock()
+        page.content.return_value = load_fixture("fiction_argent_wings.html")
+        context = MagicMock()
+        context.new_page.return_value = page
+
+        with (
+            patch(
+                "royalroad.fetcher._get_browser_context",
+                return_value=context,
+            ),
+            patch(
+                "royalroad.fetcher._browser_has_ready_content",
+                return_value=False,
+            ),
+        ):
+            with self.assertRaises(RoyalRoadFetchError) as raised:
+                _fetch_with_browser(
+                    self.FICTION_URL, timeout_ms=0, headless=False
+                )
+
+        self.assertIn("Timed out", str(raised.exception))
+        page.close.assert_called_once_with()
+
+
 class TestRoyalRoadPacing(unittest.TestCase):
     def test_resolve_pacing_uses_source_defaults(self):
         self.assertEqual(
@@ -317,6 +473,8 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
             "lang": "en",
             "cover": None,
             "no_epub": True,
+            "rr_fallback": True,
+            "rr_headless": False,
         }
         values.update(overrides)
         return argparse.Namespace(**values)
@@ -382,7 +540,9 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
                 self.FICTION_URL + "?tab=chapters#top"
             )
 
-        mock_fetch.assert_called_once_with(self.FICTION_URL)
+        mock_fetch.assert_called_once_with(
+            self.FICTION_URL, fallback=False, headless=None
+        )
         self.assertEqual(info.title, "Argent Wings")
         self.assertEqual(info.author, "GhostReaper")
         self.assertEqual(
@@ -448,6 +608,32 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
         self.assertEqual(mock_cover.call_args.kwargs["cover_url"], self.COVER_URL)
         mock_build.assert_not_called()
 
+    def test_scrape_forwards_browser_fallback_flags_to_fetches(self):
+        args = self._args(max_chapters=1, rr_fallback=True, rr_headless=True)
+
+        mock_fiction, mock_chapter, _, _, _ = self._run(args)
+
+        mock_fiction.assert_called_once_with(
+            self.FICTION_URL, fallback=True, headless=True
+        )
+        mock_chapter.assert_called_once_with(
+            self.CHAPTER_1_URL, fallback=True, headless=True
+        )
+
+    def test_scrape_forwards_disabled_fallback_flags(self):
+        args = self._args(
+            max_chapters=1, rr_fallback=False, rr_headless=False
+        )
+
+        mock_fiction, mock_chapter, _, _, _ = self._run(args)
+
+        mock_fiction.assert_called_once_with(
+            self.FICTION_URL, fallback=False, headless=False
+        )
+        mock_chapter.assert_called_once_with(
+            self.CHAPTER_1_URL, fallback=False, headless=False
+        )
+
     def test_scrape_resume_skips_existing_chapter_files(self):
         first_args = self._args()
         self._run(first_args)
@@ -469,7 +655,9 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
         args = self._args(force=True, max_chapters=1)
         _, mock_chapter, mock_wait, _, _ = self._run(args)
 
-        mock_chapter.assert_called_once_with(self.CHAPTER_1_URL)
+        mock_chapter.assert_called_once_with(
+            self.CHAPTER_1_URL, fallback=True, headless=False
+        )
         mock_wait.assert_not_called()
         self.assertNotIn("stale content", self._read_chapter(1))
         self.assertIn("The ruined hall", self._read_chapter(1))
@@ -479,7 +667,9 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
 
         _, mock_chapter, mock_wait, _, _ = self._run(args)
 
-        mock_chapter.assert_called_once_with(self.CHAPTER_2_URL)
+        mock_chapter.assert_called_once_with(
+            self.CHAPTER_2_URL, fallback=True, headless=False
+        )
         mock_wait.assert_not_called()
         self.assertEqual(self._saved_files(), ["chapter_0002.html"])
 
@@ -595,8 +785,29 @@ class TestRoyalRoadOrchestrator(unittest.TestCase):
         ):
             display_royalroad_info_flow(self.FICTION_URL)
 
-        mock_fetch.assert_called_once_with(self.FICTION_URL)
+        mock_fetch.assert_called_once_with(
+            self.FICTION_URL, fallback=False, headless=None
+        )
         mock_display.assert_called_once_with(info, chapters)
+
+    def test_display_info_flow_forwards_browser_fallback(self):
+        info, chapters = self._parse_fixture_details()
+
+        with (
+            patch(
+                "royalroad.scraper.fetch_royalroad_details",
+                return_value=(info, chapters),
+            ) as mock_fetch,
+            patch("royalroad.scraper.display_royalroad_info"),
+            patch("royalroad.scraper.console", Console(quiet=True)),
+        ):
+            display_royalroad_info_flow(
+                self.FICTION_URL, fallback=True, headless=True
+            )
+
+        mock_fetch.assert_called_once_with(
+            self.FICTION_URL, fallback=True, headless=True
+        )
 
     def test_display_info_renders_chapter_count_and_command_hints(self):
         info, chapters = self._parse_fixture_details()

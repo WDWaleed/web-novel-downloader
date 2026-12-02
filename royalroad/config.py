@@ -5,6 +5,8 @@ Selectors come from the M0 reconnaissance recorded in ``docs/decisions.md``
 Royal Road behaviour can be tuned without touching shared modules.
 """
 
+import os
+
 BASE_URL: str = "https://www.royalroad.com"
 
 # URL templates (format with the named fields shown).
@@ -28,9 +30,26 @@ REQUEST_JITTER: float = 0.5
 FAST_DELAY: float = 0.1
 FAST_JITTER: float = 0.05
 
+# Playwright fallback (M9). The low-level fetch wrappers stay requests-only by
+# default; the Royal Road CLI enables the fallback for v1.1.0 so live use works,
+# with --no-rr-fallback as an opt-out. The profile is separate from Fenrir's so
+# cookies and challenge state never mix.
+BROWSER_HEADLESS: bool = False
+BROWSER_TIMEOUT_MS: int = 60_000
+BROWSER_CHALLENGE_POLL_SECONDS: float = 1.0
+BROWSER_PROFILE_DIR: str = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    ".rr_browser_profile",
+)
+BROWSER_READY_SELECTORS: tuple[str, ...] = (
+    "h1",
+    "div.chapter-content",
+    "table tbody tr",
+)
+
 # Anti-bot/interstitial detection. The live plain-requests 403 is Cloudflare's
 # "Just a moment..." page; these signatures are specific enough to avoid normal
-# fiction/chapter pages. A2/D14 keep the Playwright fallback deferred to M9.
+# fiction/chapter pages. M9 adds the Playwright fallback behind a CLI flag.
 CHALLENGE_HTTP_STATUSES: tuple[int, ...] = (403,)
 CHALLENGE_HTML_SIGNATURES: tuple[str, ...] = (
     "cf_chl_opt",

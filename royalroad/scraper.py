@@ -77,8 +77,14 @@ STATUS_ERROR = "[red]Error[/red]"
 
 def fetch_royalroad_details(
     url: str,
+    *,
+    fallback: bool = False,
+    headless: Optional[bool] = None,
 ) -> tuple[RoyalRoadNovelInfo, list[RoyalRoadChapterMeta]]:
     """Fetch a fiction page and parse its metadata and reading-order TOC.
+
+    When ``fallback`` is true, challenge responses are retried through the
+    Playwright browser fallback.
 
     Raises:
         ValueError: If ``url`` is not a Royal Road fiction/chapter URL.
@@ -88,7 +94,9 @@ def fetch_royalroad_details(
     if ref is None:
         raise ValueError(f"not a Royal Road fiction URL: {url!r}")
 
-    html = fetch_fiction_page(ref.fiction_url)
+    html = fetch_fiction_page(
+        ref.fiction_url, fallback=fallback, headless=headless
+    )
     info = parse_royalroad_fiction_info(html, ref.fiction_url)
     chapters = parse_royalroad_chapter_index(html, info.url)
     return info, chapters
@@ -284,13 +292,20 @@ def display_royalroad_chapter_list(
     console.print(_build_chapter_table(chapters, title))
 
 
-def display_royalroad_info_flow(url: str) -> None:
+def display_royalroad_info_flow(
+    url: str,
+    *,
+    fallback: bool = False,
+    headless: Optional[bool] = None,
+) -> None:
     """Fetch and display Royal Road fiction metadata without downloading."""
     with console.status(
         f"[bold cyan]Fetching Royal Road fiction info from {url}...[/bold cyan]",
         spinner="dots",
     ):
-        info, chapters = fetch_royalroad_details(url)
+        info, chapters = fetch_royalroad_details(
+            url, fallback=fallback, headless=headless
+        )
     display_royalroad_info(info, chapters)
 
 
@@ -307,11 +322,18 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
             "A Royal Road fiction URL is required (positional URL or --url)."
         )
 
+    fallback = bool(getattr(args, "rr_fallback", False))
+    headless = getattr(args, "rr_headless", None)
+    if headless is not None:
+        headless = bool(headless)
+
     with console.status(
         f"[bold cyan]Fetching Royal Road fiction details from {url}...[/bold cyan]",
         spinner="dots",
     ):
-        info, all_chapters = fetch_royalroad_details(url)
+        info, all_chapters = fetch_royalroad_details(
+            url, fallback=fallback, headless=headless
+        )
 
     _resolve_metadata(args, info)
     args.output_dir = resolve_output_dir(
@@ -400,7 +422,11 @@ def scrape_royalroad(args: argparse.Namespace) -> None:
                     continue
 
                 try:
-                    html = fetch_chapter_page(meta.chapter_url)
+                    html = fetch_chapter_page(
+                        meta.chapter_url,
+                        fallback=fallback,
+                        headless=headless,
+                    )
                     chapter = parse_royalroad_chapter(html, meta)
                     navigation = parse_royalroad_chapter_navigation(
                         html, meta.chapter_url
