@@ -7,8 +7,9 @@ live in :mod:`royalroad.config`.
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
@@ -41,6 +42,7 @@ _CHAPTER_PATH_RE = re.compile(
     r"/fiction/(?P<fiction_id>\d+)/(?P<fiction_slug>[A-Za-z0-9][A-Za-z0-9_-]*)"
     r"/chapter/(?P<chapter_id>\d+)(?:/(?P<chapter_slug>[A-Za-z0-9][A-Za-z0-9_-]*))?"
 )
+_EMBEDDED_CHAPTERS_RE = re.compile(r"window\.chapters\s*=\s*")
 
 
 class RoyalRoadParseError(ValueError):
@@ -284,24 +286,10 @@ def parse_royalroad_fiction_info(html: str, base_url: str) -> RoyalRoadNovelInfo
     )
 
 
-def parse_royalroad_chapter_index(
-    html: str, fiction_url: str
+def _parse_table_chapter_rows(
+    soup: BeautifulSoup, ref: RoyalRoadUrlRef
 ) -> list[RoyalRoadChapterMeta]:
-    """Parse a fiction page table of contents into reading-order chapters.
-
-    Each row's first cell supplies the chapter title link; rows without a
-    usable title link fall back to the row's ``data-url`` attribute. Rows that
-    do not resolve to a chapter of ``fiction_url`` are skipped, and duplicate
-    chapter IDs keep their first occurrence.
-
-    Raises:
-        ValueError: If ``fiction_url`` is not a Royal Road fiction/chapter URL.
-    """
-    ref = parse_royalroad_url(fiction_url)
-    if ref is None:
-        raise ValueError(f"not a Royal Road fiction URL: {fiction_url!r}")
-
-    soup = BeautifulSoup(html or "", "html.parser")
+    """Parse chapter rows out of the rendered table of contents."""
     chapters: list[RoyalRoadChapterMeta] = []
     seen: set[str] = set()
 
@@ -355,6 +343,119 @@ def parse_royalroad_chapter_index(
         )
 
     return chapters
+
+
+def _parse_embedded_chapter_index(
+    html: str, ref: RoyalRoadUrlRef
+) -> list[RoyalRoadChapterMeta]:
+    """Parse Royal Road's inline ``window.chapters`` index when present.
+
+    Some layouts paginate the visible table while the inline JSON still holds
+    the complete reading order. Entries are validated with the same URL rules
+    as table rows so malformed or foreign entries are ignored.
+    """
+    match = _EMBEDDED_CHAPTERS_RE.search(html or "")
+    if match is None:
+        return []
+
+    try:
+        entries, _ = json.JSONDecoder().raw_decode(html, match.end())
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(entries, list):
+        return []
+
+    chapters: list[RoyalRoadChapterMeta] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+
+        chapter_ref = parse_royalroad_url(str(entry.get("url") or ""))
+        if (
+            chapter_ref is None
+            or not chapter_ref.is_chapter
+            or chapter_ref.fiction_id != ref.fiction_id
+            or chapter_ref.chapter_id in seen
+        ):
+            continue
+
+        seen.add(chapter_ref.chapter_id)
+        title_value = entry.get("title")
+        title = _clean_text(title_value) if isinstance(title_value, str) else ""
+        chapters.append(
+            RoyalRoadChapterMeta(
+                fiction_id=chapter_ref.fiction_id,
+                fiction_slug=chapter_ref.fiction_slug,
+                chapter_id=chapter_ref.chapter_id,
+                chapter_slug=chapter_ref.chapter_slug,
+                ordinal=len(chapters) + 1,
+                title=title,
+                chapter_url=chapter_ref.chapter_url,
+                release_text="",
+            )
+        )
+
+    return chapters
+
+
+def _merge_chapter_sources(
+    table_chapters: list[RoyalRoadChapterMeta],
+    embedded_chapters: list[RoyalRoadChapterMeta],
+) -> list[RoyalRoadChapterMeta]:
+    """Prefer table display data while filling gaps from the embedded index."""
+    if not embedded_chapters:
+        return table_chapters
+    if not table_chapters:
+        return embedded_chapters
+    if len(embedded_chapters) <= len(table_chapters):
+        return table_chapters
+
+    by_id = {chapter.chapter_id: chapter for chapter in table_chapters}
+    merged: list[RoyalRoadChapterMeta] = []
+    seen: set[str] = set()
+
+    for embedded in embedded_chapters:
+        if embedded.chapter_id in seen:
+            continue
+        seen.add(embedded.chapter_id)
+        chapter = by_id.get(embedded.chapter_id, embedded)
+        merged.append(replace(chapter, ordinal=len(merged) + 1))
+
+    for chapter in table_chapters:
+        if chapter.chapter_id in seen:
+            continue
+        seen.add(chapter.chapter_id)
+        merged.append(replace(chapter, ordinal=len(merged) + 1))
+
+    return merged
+
+
+def parse_royalroad_chapter_index(
+    html: str, fiction_url: str
+) -> list[RoyalRoadChapterMeta]:
+    """Parse a fiction page table of contents into reading-order chapters.
+
+    Each row's first cell supplies the chapter title link; rows without a
+    usable title link fall back to the row's ``data-url`` attribute. Rows that
+    do not resolve to a chapter of ``fiction_url`` are skipped, and duplicate
+    chapter IDs keep their first occurrence.
+
+    When the rendered table is paginated, the inline ``window.chapters`` JSON
+    is used to fill in the omitted chapters. Table titles and release text are
+    kept for chapters present in both sources.
+
+    Raises:
+        ValueError: If ``fiction_url`` is not a Royal Road fiction/chapter URL.
+    """
+    ref = parse_royalroad_url(fiction_url)
+    if ref is None:
+        raise ValueError(f"not a Royal Road fiction URL: {fiction_url!r}")
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    table_chapters = _parse_table_chapter_rows(soup, ref)
+    embedded_chapters = _parse_embedded_chapter_index(html or "", ref)
+    return _merge_chapter_sources(table_chapters, embedded_chapters)
 
 
 def _select_chapter_content(soup: BeautifulSoup):

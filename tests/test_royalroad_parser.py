@@ -1,5 +1,6 @@
 """Tests for the Royal Road package and parser helpers."""
 
+import json
 import unittest
 from pathlib import Path
 
@@ -394,6 +395,138 @@ class TestRoyalRoadChapterIndexParsing(unittest.TestCase):
             "https://www.royalroad.com/fiction/204902/argent-wings"
             "/chapter/4437800/chapter-20-stargazing",
         )
+
+    def test_uses_embedded_chapter_json_when_table_is_truncated(self):
+        embedded = [
+            {
+                "id": 4350007,
+                "title": "Chapter 1 - Ruin",
+                "order": 0,
+                "url": "/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin",
+            },
+            {
+                "id": 4350190,
+                "title": "Chapter 2 - Beliam",
+                "order": 1,
+                "url": "/fiction/204902/argent-wings/chapter/4350190/chapter-2-beliam",
+            },
+            {
+                "id": 4350412,
+                "title": "Chapter 3 - [On] the Road",
+                "order": 2,
+                "url": "/fiction/204902/argent-wings/chapter/4350412/chapter-3-on-the-road",
+            },
+            {
+                "id": 4437800,
+                "title": "Chapter 20 - Stargazing",
+                "order": 3,
+                "url": "/fiction/204902/argent-wings/chapter/4437800/chapter-20-stargazing",
+            },
+        ]
+        html = f"""
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <a href="/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin">
+                  Chapter 1 - Ruin
+                </a>
+              </td>
+              <td>18 days ago</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="/fiction/204902/argent-wings/chapter/4350190/chapter-2-beliam">
+                  Chapter 2 - Beliam
+                </a>
+              </td>
+              <td>17 days ago</td>
+            </tr>
+          </tbody>
+        </table>
+        <script>window.chapters = {json.dumps(embedded)};</script>
+        """
+        chapters = parse_royalroad_chapter_index(html, self.FICTION_URL)
+
+        self.assertEqual(len(chapters), 4)
+        self.assertEqual(
+            [chapter.chapter_id for chapter in chapters],
+            ["4350007", "4350190", "4350412", "4437800"],
+        )
+        self.assertEqual([chapter.ordinal for chapter in chapters], [1, 2, 3, 4])
+        self.assertEqual(chapters[0].title, "Chapter 1 - Ruin")
+        self.assertEqual(chapters[0].release_text, "18 days ago")
+        self.assertEqual(chapters[1].title, "Chapter 2 - Beliam")
+        self.assertEqual(chapters[1].release_text, "17 days ago")
+        self.assertEqual(chapters[2].title, "Chapter 3 - [On] the Road")
+        self.assertEqual(chapters[2].release_text, "")
+
+    def test_parses_embedded_chapter_json_without_table_rows(self):
+        embedded = [
+            {
+                "id": 4350007,
+                "title": "Chapter 1 - Ruin",
+                "url": "/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin",
+            },
+            {
+                "id": 4350190,
+                "title": "Chapter 2 - Beliam",
+                "url": "/fiction/204902/argent-wings/chapter/4350190/chapter-2-beliam",
+            },
+        ]
+        html = f"<script>window.chapters = {json.dumps(embedded)};</script>"
+        chapters = parse_royalroad_chapter_index(html, self.FICTION_URL)
+
+        self.assertEqual(
+            [chapter.chapter_id for chapter in chapters],
+            ["4350007", "4350190"],
+        )
+        self.assertEqual([chapter.ordinal for chapter in chapters], [1, 2])
+        self.assertEqual(
+            chapters[0].chapter_url,
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+            "/chapter/4350007/chapter-1-ruin",
+        )
+
+    def test_ignores_invalid_embedded_chapter_entries(self):
+        embedded = [
+            {
+                "id": 4350007,
+                "title": "Chapter 1 - Ruin",
+                "url": "/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin",
+            },
+            {
+                "id": 4350007,
+                "title": "Duplicate",
+                "url": "/fiction/204902/argent-wings/chapter/4350007/chapter-1-ruin",
+            },
+            {
+                "id": 999999,
+                "title": "Foreign Fiction",
+                "url": "/fiction/999999/other-fiction/chapter/1/one",
+            },
+            {"id": 4350190, "title": "Missing URL"},
+            {
+                "id": 4350412,
+                "title": "Chapter 3 - On the Road",
+                "url": "/fiction/204902/argent-wings/chapter/4350412/chapter-3-on-the-road",
+            },
+            {
+                "id": 4437800,
+                "title": 12345,
+                "url": "/fiction/204902/argent-wings/chapter/4437800/chapter-20-stargazing",
+            },
+            "not a chapter entry",
+        ]
+        html = f"<script>window.chapters = {json.dumps(embedded)};</script>"
+        chapters = parse_royalroad_chapter_index(html, self.FICTION_URL)
+
+        self.assertEqual(
+            [chapter.chapter_id for chapter in chapters],
+            ["4350007", "4350412", "4437800"],
+        )
+        self.assertEqual([chapter.ordinal for chapter in chapters], [1, 2, 3])
+        self.assertEqual(chapters[-1].title, "")
 
     def test_returns_empty_list_when_toc_is_absent(self):
         for html in ("", load_fixture("fiction_minimal.html")):
