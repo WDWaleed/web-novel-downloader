@@ -559,6 +559,46 @@ class TestScraper(unittest.TestCase):
 
         mock_scrape_royalroad.assert_called_once_with(args)
 
+    @patch("royalroad.scraper.scrape_royalroad")
+    @patch("fenrirealm.scraper.scrape_fenrirealm")
+    def test_multi_source_routing_precedence_matrix(
+        self, mock_scrape_fenrirealm, mock_scrape_royalroad
+    ):
+        royalroad_url = (
+            "https://www.royalroad.com/fiction/204902/argent-wings"
+        )
+        royalroad_chapter = (
+            f"{royalroad_url}/chapter/4350007/chapter-1-ruin"
+        )
+
+        # Auto-detect a Royal Road chapter URL.
+        args = parse_arguments([royalroad_chapter, "--max-chapters", "1"])
+        self.assertEqual(args.source, "royalroad")
+        scrape_novel(args)
+        mock_scrape_royalroad.assert_called_once_with(args)
+        mock_scrape_fenrirealm.assert_not_called()
+
+        # Explicit --source wins over a conflicting URL family.
+        mock_scrape_royalroad.reset_mock()
+        args = parse_arguments(["--source", "fenrirealm", royalroad_url])
+        self.assertEqual(args.source, "fenrirealm")
+        scrape_novel(args)
+        mock_scrape_fenrirealm.assert_called_once_with(args)
+        mock_scrape_royalroad.assert_not_called()
+
+        mock_scrape_fenrirealm.reset_mock()
+        args = parse_arguments(
+            [
+                "--source",
+                "royalroad",
+                "https://novelight.net/book/ghost-story",
+            ]
+        )
+        self.assertEqual(args.source, "royalroad")
+        scrape_novel(args)
+        mock_scrape_royalroad.assert_called_once_with(args)
+        mock_scrape_fenrirealm.assert_not_called()
+
     @patch("fenrirealm.scraper.fetch_chapter_html")
     @patch("fenrirealm.scraper.build_epub")
     def test_scrape_fenrirealm_default_output_dir_nested(self, mock_build_epub, mock_fetch_html):
