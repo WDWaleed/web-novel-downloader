@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Royal Road TOC completeness (`6cc8b64`):** The chapter index parser now reads Royal Road's inline `window.chapters` JSON and merges it with the rendered TOC table. When the visible table is paginated, the omitted chapters are recovered instead of stopping at the first page. Table titles and release text remain preferred for chapters present in both sources; malformed, duplicate, and foreign-fiction entries are ignored. Verified against a 20-row table with a 109-chapter embedded index; full suite **213 tests**.
+
 ## [v1.1.0] - 2026-12-02
 
 Royal Road is now a first-class source alongside Novelight and Fenrir Realm, with metadata/TOC/chapter parsing, flat-chapter EPUB generation, source-local pacing, seedable resume, and a persistent Playwright fallback for Cloudflare challenges.
