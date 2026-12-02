@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.1.1] - 2026-12-02
+
 ### Fixed
 
 - **Royal Road TOC completeness (`6cc8b64`):** The chapter index parser now reads Royal Road's inline `window.chapters` JSON and merges it with the rendered TOC table. When the visible table is paginated, the omitted chapters are recovered instead of stopping at the first page. Table titles and release text remain preferred for chapters present in both sources; malformed, duplicate, and foreign-fiction entries are ignored. Verified against a 20-row table with a 109-chapter embedded index; full suite **213 tests**.
@@ -118,6 +120,7 @@ First stable CLI release with Novelight and Fenrir Realm support. This release e
 - Added parser, fetcher, scraper, EPUB, and watermark test coverage, including a watermark batch audit tool for chapters 11–40 that verified 58 stripped markers with zero residual leaks.
 - Fenrir Realm parser tests run against captured HTML fixtures without a browser; EPUB builder tests cover TOC depth, metadata, cover handling, and deterministic chapter ordering.
 
-[Unreleased]: https://github.com/WDWaleed/Novelight-WN-Downloader/compare/v1.1.0...HEAD
-[v1.1.0]: https://github.com/WDWaleed/Novelight-WN-Downloader/releases/tag/v1.1.0
-[v1.0.0]: https://github.com/WDWaleed/Novelight-WN-Downloader/releases/tag/v1.0.0
+[Unreleased]: https://github.com/WDWaleed/web-novel-downloader/compare/v1.1.1...HEAD
+[v1.1.1]: https://github.com/WDWaleed/web-novel-downloader/releases/tag/v1.1.1
+[v1.1.0]: https://github.com/WDWaleed/web-novel-downloader/releases/tag/v1.1.0
+[v1.0.0]: https://github.com/WDWaleed/web-novel-downloader/releases/tag/v1.0.0
