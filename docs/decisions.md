@@ -215,3 +215,19 @@
 - Royal Road chapter file names and EPUB ordering use the TOC position, not the number embedded in the chapter title.
 - Novelight-only controls such as `--volumes`, `--free-only`, and `--build-only` are not implemented for Royal Road. Use `--start`, `--max-chapters`, `--list-only`, and `--no-epub` instead.
 - Live smoke coverage depends on the external sites; the deterministic release gate is the 210-test suite plus the recorded manual EPUB validation.
+
+## 2026-12-02 - M9.3 Challenge fallback validation
+
+### Outcome
+
+- The Royal Road CLI enables the Playwright fallback by default. The live M6.2 download and the M8.2 `--list-only` smoke both completed successfully: the requests path raised the typed challenge error, the fallback obtained the fiction/chapter pages, and the persistent `.rr_browser_profile/` was reused for subsequent requests.
+- No manual challenge interaction was needed in these runs, but headed mode remains the default so a one-time Cloudflare check can be completed if it appears.
+- The fallback preserves M4 behavior: enabled browser failures still raise typed `RoyalRoadChallengeError`, disabled fallback never launches the browser, and automated tests mock all browser calls. The full suite reports **210 tests**.
+- The user confirmed the M6.2 EPUB checklist (ordering, readability, cover, title, author), satisfying the M9.3 manual acceptance.
+
+### Known limitations
+
+- Playwright plus an installed Chrome/Chromium engine is required for the fallback; `playwright install chromium` is the documented setup.
+- Cloudflare behavior can change and may require an interactive check. If the browser cannot reach non-challenge content before the 60-second timeout, the run aborts with a typed error and does not build a partial EPUB.
+- The browser fallback is slower than the requests path and is launched only after a detected challenge, not pre-emptively.
+- Royal Road requests remain polite/serial; the fallback does not add parallel fetching.
