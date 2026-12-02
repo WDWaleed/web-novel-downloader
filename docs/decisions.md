@@ -160,3 +160,24 @@
 - M9.1 now depends on M6.1; M9.3's manual evidence comes from M6.2.
 - The tracker and milestone changelog labels move the v1.1.0 tag to M9 completion.
 - No change to the M1-M5 requests-only baseline or Novelight/Fenrir behavior.
+
+## 2026-12-01 - M9.1 Royal Road Playwright fallback architecture
+
+### Decision
+
+- Keep the Playwright fallback inside `royalroad/fetcher.py`; do not extract a shared browser helper in v1.1.0. Reuse the proven persistent-context pattern from `fenrirealm/fetcher.py` (Chrome channel first, bundled Chromium fallback, persistent profile, challenge polling) with Royal Road selectors and configuration.
+- Use a separate `.rr_browser_profile/` directory so Royal Road cookies and challenge state never mix with Fenrir Realm's `.browser_profile/`.
+- Keep `fetch_fiction_page()` and `fetch_chapter_page()` requests-only by default. The Royal Road CLI enables the fallback by default for v1.1.0; `--no-rr-fallback` restores the requests-only behavior. This keeps direct API/test calls conservative while making the released CLI work live.
+- Launch the browser lazily only after a typed challenge error from the requests path. Default to headed mode (`--rr-headless` opt-out) so a managed challenge can be solved once and persisted; automated tests mock the browser and never launch it.
+- If the browser path also fails to produce a non-challenge page, raise the M4 typed error rather than returning challenge HTML.
+
+### Reason
+
+- Extracting a shared browser helper would touch the stable Fenrir Realm path for little benefit; source-local isolation is lower risk and matches the package boundary.
+- The API-off/CLI-on split preserves the M4 tests and the requests baseline while avoiding a v1.1.0 release that cannot fetch live Royal Road pages.
+
+### Consequences
+
+- M9.2 adds the browser fetch functions and wires `--rr-fallback`/`--rr-headless` through the orchestrator, with mocked enabled/disabled tests.
+- The M6.2 live smoke runs with the fallback enabled by default; `--no-rr-fallback` is the documented fallback to raw requests behavior.
+- `.rr_browser_profile/` is git-ignored and must never be committed.
