@@ -1,6 +1,6 @@
-# 📖 Web Novel Scraper → EPUB (Novelight & Fenrir Realm)
+# 📖 Web Novel Scraper → EPUB (Novelight, Fenrir Realm & Royal Road)
 
-A robust, configurable Python CLI tool that downloads web novel chapters from **Novelight** (`novelight.net`) and **Fenrir Realm** (`fenrirealm.com`), cleans junk markup, watermarks, and advertisements, dynamically adapts volume and chapter hierarchies, auto-downloads cover images, and compiles novels into clean, beautifully styled EPUB3 ebooks using Pandoc.
+A robust, configurable Python CLI tool that downloads web novel chapters from **Novelight** (`novelight.net`), **Fenrir Realm** (`fenrirealm.com`), and **Royal Road** (`royalroad.com`), cleans junk markup, watermarks, and advertisements, dynamically adapts volume and chapter hierarchies, auto-downloads cover images, and compiles novels into clean, beautifully styled EPUB3 ebooks using Pandoc.
 
 ---
 
@@ -9,6 +9,7 @@ A robust, configurable Python CLI tool that downloads web novel chapters from **
 - **Multi-Platform Support**:
   - **Novelight (`novelight.net`)**: High-speed direct extraction via Novelight's pagination and chapter JSON APIs (`/book/ajax/read-chapter/{id}`).
   - **Fenrir Realm (`fenrirealm.com`)**: Headless browser automation powered by Playwright with stealth evasions to navigate Cloudflare Turnstile anti-bot challenges and extract clean chapter prose.
+  - **Royal Road (`royalroad.com`)**: Direct HTML extraction for fiction metadata, reading-order TOC, chapter prose, and navigation. If plain requests are blocked by Cloudflare, an opt-out Playwright fallback reuses a persistent Royal Road browser profile.
   - **Smart Dispatch (`--source auto`)**: Automatically detects the target platform directly from the URL.
 
 - **Dynamic Metadata & Naming (No Manual Flags Needed)**:
@@ -18,17 +19,17 @@ A robust, configurable Python CLI tool that downloads web novel chapters from **
   - User-provided CLI flags (`--title`, `--author`, `--epub-filename`) cleanly override auto-detected values when supplied.
 
 - **Automatic Cover Image Fetching & Embedding**:
-  - Automatically resolves and downloads the official cover image for both Novelight and Fenrir Realm novels.
-  - Caches the cover image inside the novel's directory (`output/<novel-slug>/cover.jpg`).
+  - Automatically resolves and downloads the official cover image for Novelight, Fenrir Realm, and Royal Road novels.
+  - Caches the cover image inside the novel's directory (`output/<novel-slug>/cover.<ext>`).
   - Automatically embeds the cover as the standard EPUB3 cover page via Pandoc without requiring manual `--cover` arguments.
 
 - **Adaptive Volume Handling (No Artificial Volumes)**:
   - **Real Multi-Volume Novels**: Generates a 2-level nested Table of Contents (**Volume X** → **Chapters**), inserts volume title divider pages (`<h1>Volume X</h1>`), formats chapter headings as `Vol. X Ch. Y - Title` (`<h2>`), and compiles with `toc-depth: 2` and `split-level: 2`.
-  - **Flat-Chapter Novels**: Flat novels (such as all Fenrir Realm novels and flat Novelight series) automatically compile into a clean 1-level TOC with `Ch. X - Title` headings (`<h1>`), `toc-depth: 1`, `split-level: 1`, and completely omit artificial "Volume 1" pages.
+  - **Flat-Chapter Novels**: Flat novels (such as all Fenrir Realm and Royal Road novels, plus flat Novelight series) automatically compile into a clean 1-level TOC with `Ch. X - Title` headings (`<h1>`), `toc-depth: 1`, `split-level: 1`, and completely omit artificial "Volume 1" pages.
 
 - **Isolated Per-Novel Directory Structure**:
   - Every novel is isolated under its own directory (`output/<novel-slug>/`).
-  - Dedicated `output/<novel-slug>/pandoc_defaults.yaml`, `output/<novel-slug>/chapters/`, `output/<novel-slug>/cover.jpg`, and `output/<novel-slug>/<novel-slug>.epub` ensure zero collisions or stale metadata when scraping multiple series.
+  - Dedicated `output/<novel-slug>/pandoc_defaults.yaml`, `output/<novel-slug>/chapters/`, `output/<novel-slug>/cover.<ext>`, and `output/<novel-slug>/<novel-slug>.epub` ensure zero collisions or stale metadata when scraping multiple series.
 
 - **Advanced Content & Watermark Cleaning**:
   - Strips obfuscated Novelight watermarks across homoglyphs, invisible symbols, zero-width spaces, and attached promotional notices while preserving authentic prose typography (curly quotes, em-dashes, ellipses).
@@ -40,13 +41,14 @@ A robust, configurable Python CLI tool that downloads web novel chapters from **
 - **Resilience & Politeness**:
   - Automatic retries on rate limits (`429`) and server errors (`5xx`) with exponential backoff.
   - Rate limiting with randomized jitter (`--delay`, `--jitter`, or high-throughput `--fast`).
+  - Royal Road challenge handling: typed detection, optional Playwright fallback (`--rr-fallback`), and a persistent browser profile for later chapters.
   - Automatic caching and resume: skips already-downloaded chapters on disk.
   - Graceful exit: `Ctrl+C` safely halts downloads and compiles whatever chapters have been downloaded so far.
 
 - **Rich Terminal UI & Series Inspection (`--info`)**:
   - `--info` fetches and presents an overview table with synopsis, availability (free vs. locked chapters), and suggested download commands without downloading.
   - Real-time progress bar with chapter counts, volume/chapter indicators, elapsed time, and ETA.
-  - Chapter list preview mode (`--list-only`) to inspect chapters without downloading.
+  - Chapter list preview mode (`--list-only`) to inspect chapters without downloading (Novelight and Royal Road).
 
 ---
 
@@ -66,7 +68,7 @@ Pandoc is required to generate EPUB files:
 
 ### 2. Python Environment & Dependencies
 
-Requires **Python 3.10+**.
+Requires **Python 3.13+**.
 
 ```powershell
 # Clone or navigate to the project directory
@@ -81,7 +83,7 @@ python -m venv .venv
 # Install Python dependencies
 pip install -r requirements.txt
 
-# Install Playwright browser engine (required for Fenrir Realm)
+# Install Playwright browser engine (required for Fenrir Realm and the Royal Road fallback)
 playwright install chromium
 ```
 
@@ -99,7 +101,12 @@ python scraper.py --info https://novelight.net/book/shut-up-malevolent-dragon-i-
 
 # Fenrir Realm series
 python scraper.py --info https://fenrirealm.com/series/absolute-regression
+
+# Royal Road fiction
+python scraper.py --info https://www.royalroad.com/fiction/204902/argent-wings
 ```
+
+`--source auto` (the default) detects the source from the URL. You can also force a source with `--source novelight`, `--source fenrirealm`, or `--source royalroad`.
 
 ### Quick Start: Download & Compile to EPUB
 
@@ -111,13 +118,21 @@ python scraper.py https://novelight.net/book/shut-up-malevolent-dragon-i-dont-wa
 
 # Scrape Fenrir Realm web novel
 python scraper.py https://fenrirealm.com/series/absolute-regression
+
+# Scrape Royal Road fiction
+python scraper.py https://www.royalroad.com/fiction/204902/argent-wings
+
+# Preview Royal Road chapters without downloading
+python scraper.py https://www.royalroad.com/fiction/204902/argent-wings --list-only
 ```
+
+For Royal Road setup, fallback behavior, and troubleshooting, see [`docs/royalroad_support.md`](docs/royalroad_support.md).
 
 The scraper will:
 
 1. Detect the platform and fetch novel metadata (title, author, cover, description).
 2. Download all free chapters into `output/<novel-slug>/chapters/`.
-3. Auto-download the cover image to `output/<novel-slug>/cover.jpg`.
+3. Auto-download the cover image to `output/<novel-slug>/cover.<ext>`.
 4. Compile an EPUB into `output/<novel-slug>/<novel-slug>.epub`.
 
 ---
@@ -126,14 +141,16 @@ The scraper will:
 
 | Argument           | Shorthand                      | Default       | Description                                                                    |
 | ------------------ | ------------------------------ | ------------- | ------------------------------------------------------------------------------ |
-| `URL`              | `--url`, `--book-url`          | `None`        | Novel URL on Novelight or Fenrir Realm (pass positionally or via `--url`)      |
+| `URL`              | `--url`, `--book-url`          | `None`        | Novel URL on Novelight, Fenrir Realm, or Royal Road (positional or `--url`)    |
 | `--info`           | `--fetch-info`, `--novel-info` | `False`       | Display novel overview, metadata, and chapter availability without downloading |
-| `--source`         |                                | `auto`        | Target source platform: `auto`, `novelight`, or `fenrirealm`                   |
-| `--start-chapter`  | `--start`, `-s`                | `1`           | 1-based start offset in chapter list (or chapter number for Fenrir Realm)      |
+| `--source`         |                                | `auto`        | Target source: `auto`, `novelight`, `fenrirealm`, or `royalroad`               |
+| `--start-chapter`  | `--start`, `-s`                | `1`           | 1-based start offset in the chapter list (chapter number for Fenrir Realm)     |
 | `--max-chapters`   | `--chapters`, `-n`             | `0`           | Maximum number of chapters to download (`0` = all available)                   |
 | `--fast`           |                                | `False`       | Fast download mode (`0.1s` delay, `0.05s` jitter)                              |
-| `--delay`          | `-d`                           | `0.5`         | Base delay in seconds between chapter requests                                 |
-| `--jitter`         |                                | `0.2`         | Random variation (+/- seconds) added to delay                                  |
+| `--delay`          | `-d`                           | `0.5`         | Base delay in seconds between chapter requests (Royal Road: `1.5`)             |
+| `--jitter`         |                                | `0.2`         | Random variation (+/- seconds) added to delay (Royal Road: `0.5`)              |
+| `--rr-fallback`    | `--no-rr-fallback`             | `True`        | Use Playwright when Royal Road returns a challenge page                        |
+| `--rr-headless`    | `--no-rr-headless`             | `False`       | Run the Royal Road fallback browser headless                                   |
 | `--free-only`      |                                | `True`        | Only download free (unlocked) chapters (Novelight)                             |
 | `--include-locked` |                                | `False`       | Attempt to download locked/premium chapters (Novelight)                        |
 | `--volumes`        |                                | `None`        | Comma-separated volume numbers to download, e.g. `1,2,3` (Novelight)           |
@@ -146,8 +163,10 @@ The scraper will:
 | `--force`          |                                | `False`       | Force re-download of chapters and cover even if cached on disk                 |
 | `--build-only`     |                                | `False`       | Skip downloading and compile EPUB directly from existing saved chapter files   |
 | `--no-epub`        |                                | `False`       | Download and save HTML chapters without compiling into an EPUB                 |
-| `--list-only`      |                                | `False`       | Display the chapter index table and exit (Novelight)                           |
+| `--list-only`      |                                | `False`       | Display the chapter index table and exit (Novelight and Royal Road)            |
 | `--verbose`        | `-v`                           | `False`       | Enable verbose debug logging output                                            |
+
+Royal Road resolves its own pacing defaults: `1.5s` delay / `0.5s` jitter normally, or `0.1s` / `0.05s` with `--fast`. Explicit `--delay`/`--jitter` values always win.
 
 ---
 
@@ -165,6 +184,24 @@ python scraper.py "https://novelight.net/book/ghost-story" --fast
 # Download 50 chapters starting from chapter 10
 python scraper.py "https://fenrirealm.com/series/absolute-regression" --start 10 --max-chapters 50
 ```
+
+#### Royal Road: Inspect, Preview, and Download
+
+```powershell
+# Metadata only (no download)
+python scraper.py --info "https://www.royalroad.com/fiction/204902/argent-wings"
+
+# Preview the reading-order chapter table
+python scraper.py "https://www.royalroad.com/fiction/204902/argent-wings" --list-only
+
+# Download the first five chapters and compile an EPUB
+python scraper.py "https://www.royalroad.com/fiction/204902/argent-wings" --max-chapters 5
+
+# Force requests-only behavior (no Playwright fallback)
+python scraper.py "https://www.royalroad.com/fiction/204902/argent-wings" --no-rr-fallback
+```
+
+If Royal Road serves a Cloudflare challenge, a headed browser opens by default. Complete the check once; the persistent profile is reused for the remaining chapter requests. See [`docs/royalroad_support.md`](docs/royalroad_support.md).
 
 #### Filter by Volume (Novelight Multi-Volume Novels)
 
@@ -221,21 +258,31 @@ Web Novel Downloader/
 │   ├── fetcher.py            # Playwright headless browser automation & anti-bot bypass
 │   ├── parser.py             # Series overview info parser & chapter content extractor
 │   └── scraper.py            # Fenrir Realm download orchestrator & sequential crawler
-├── tests/                    # Comprehensive automated unit test suite (110 tests)
+├── royalroad/                # Royal Road scraping package
+│   ├── __init__.py
+│   ├── config.py             # Selectors, timeouts, pacing, browser fallback settings
+│   ├── fetcher.py            # requests fetcher, challenge detection, Playwright fallback
+│   ├── parser.py             # Fiction metadata, TOC, chapter, navigation parsers
+│   └── scraper.py            # Royal Road download/EPUB orchestrator, info, list-only
+├── tests/                    # Comprehensive automated unit test suite (210 tests)
 │   ├── test_scraper.py
 │   ├── test_fetcher.py
 │   ├── test_epub_builder.py
 │   ├── test_novel_info.py
 │   ├── test_parser.py
 │   ├── test_fenrirealm_parser.py
+│   ├── test_royalroad_parser.py
+│   ├── test_royalroad_scraper.py
 │   └── test_watermark_batch.py
 └── output/                   # Default storage root (per-novel isolated subdirectories)
     └── <novel-slug>/
         ├── chapters/         # Saved chapter HTML files (vol_XX/ or flat chapter_XXXX.html)
-        ├── cover.jpg         # Auto-downloaded novel cover image
+        ├── cover.<ext>       # Auto-downloaded novel cover image
         ├── pandoc_defaults.yaml # Novel-specific Pandoc compilation configuration
         └── <novel-slug>.epub # Compiled EPUB3 ebook
 ```
+
+Royal Road output uses flat `chapter_0001.html`, `chapter_0002.html`, ... files in reading-order position, even when chapter titles skip numbers.
 
 ---
 
@@ -244,8 +291,10 @@ Web Novel Downloader/
 Run the full automated test suite with Python's built-in `unittest`:
 
 ```powershell
-.venv\Scripts\python.exe -m unittest tests.test_scraper tests.test_fetcher tests.test_epub_builder tests.test_novel_info tests.test_parser tests.test_fenrirealm_parser
+.venv\Scripts\python.exe -m unittest
 ```
+
+The suite covers Novelight, Fenrir Realm, and Royal Road parsing, fetching, routing, EPUB assembly, challenge classification, fallback behavior, and failure modes. At v1.1.0 readiness it reports **210 tests**.
 
 ---
 
