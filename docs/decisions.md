@@ -181,3 +181,18 @@
 - M9.2 adds the browser fetch functions and wires `--rr-fallback`/`--rr-headless` through the orchestrator, with mocked enabled/disabled tests.
 - The M6.2 live smoke runs with the fallback enabled by default; `--no-rr-fallback` is the documented fallback to raw requests behavior.
 - `.rr_browser_profile/` is git-ignored and must never be committed.
+
+## 2026-12-02 - M6.2 Royal Road live smoke validation
+
+### Evidence
+
+- Command: `.venv\Scripts\python.exe scraper.py --source royalroad --start 1 --max-chapters 3 https://www.royalroad.com/fiction/204902/argent-wings`.
+- Plain requests raised the typed challenge error for the fiction page and all three chapter requests; the default-enabled Playwright fallback completed each request. No manual challenge interaction was required in this run.
+- Parsed 21 chapters and selected 3. Saved `chapter_0001.html`, `chapter_0002.html`, and `chapter_0003.html`, then built `output/argent-wings/argent-wings.epub` with 3 chapters, title `Argent Wings`, and creator `GhostReaper`.
+- EPUB structure: `nav.xhtml`, title page, cover page, and `ch001.xhtml`-`ch003.xhtml` in order.
+- User opened the EPUB and confirmed chapter order (Ruin -> Beliam -> On the Road), readable prose without ads/navigation junk, and correct cover/title/author rendering.
+
+### Decision
+
+- M6.2 acceptance passes.
+- Per the amended sequencing, this live run also supplies the manual challenge-validation evidence for M9.3. Record the final M9.3 outcome after M8.
