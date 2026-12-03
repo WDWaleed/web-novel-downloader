@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+from html import escape, unescape
 from typing import Optional, Sequence
 
 import pypandoc
@@ -66,7 +67,7 @@ def extract_next_url_from_file(filepath: str) -> Optional[str]:
             content,
         )
         if match:
-            url = match.group(1).strip()
+            url = unescape(match.group(1)).strip()
             return url if url else None
     except Exception as exc:
         logger.debug("Failed reading next chapter URL from %s: %s", filepath, exc)
@@ -233,7 +234,7 @@ def save_chapter_file(
         heading_tag = "h1"
 
     next_meta = (
-        f'\n    <meta name="next-chapter-url" content="{chapter.next_url}">'
+        f'\n    <meta name="next-chapter-url" content="{escape(chapter.next_url, quote=True)}">'
         if getattr(chapter, "next_url", None)
         else ""
     )
@@ -244,14 +245,15 @@ def save_chapter_file(
     else:
         file_display_title = re.sub(r"^Vol\.\s*\d+\s*", "", chapter.display_title)
 
+    safe_title = escape(file_display_title)
     html_content = f"""<!DOCTYPE html>
 <html lang="{lang}">
 <head>
     <meta charset="UTF-8">{next_meta}
-    <title>{file_display_title}</title>
+    <title>{safe_title}</title>
 </head>
 <body>
-<{heading_tag}>{file_display_title}</{heading_tag}>
+<{heading_tag}>{safe_title}</{heading_tag}>
 {chapter.body_html}
 </body>
 </html>

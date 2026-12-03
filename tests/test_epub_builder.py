@@ -8,6 +8,8 @@ import tempfile
 import unittest
 import zipfile
 
+from bs4 import BeautifulSoup
+
 from epub_builder import (
     build_epub,
     extract_next_url_from_file,
@@ -45,6 +47,61 @@ class TestEpubBuilder(unittest.TestCase):
         # Test extract_next_url_from_file
         extracted_url = extract_next_url_from_file(saved_path)
         self.assertEqual(extracted_url, "https://www.lolobun.com/n/5320155/7173976")
+
+    def test_save_chapter_file_escapes_title_and_next_url(self):
+        """Titles and next-chapter URLs are escaped so markup cannot be corrupted."""
+        chapter = Chapter(
+            number=1,
+            raw_title="1 A & B",
+            display_title='Ch. 1 - A & B <C> "D"',
+            body_html="<p>Body text.</p>",
+            next_url='https://example.com/chapter?x=1&y="2"',
+        )
+        saved_path = save_chapter_file(chapter, output_dir=self.test_dir)
+        with open(saved_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        escaped_title = 'Ch. 1 - A &amp; B &lt;C&gt; &quot;D&quot;'
+        self.assertIn(f"<title>{escaped_title}</title>", content)
+        self.assertIn(f"<h1>{escaped_title}</h1>", content)
+        self.assertNotIn("<C>", content)
+
+        # The extractor must return the original URL, not its escaped form.
+        self.assertEqual(
+            extract_next_url_from_file(saved_path),
+            'https://example.com/chapter?x=1&y="2"',
+        )
+
+        soup = BeautifulSoup(content, "html.parser")
+        self.assertEqual(soup.title.get_text(), 'Ch. 1 - A & B <C> "D"')
+        self.assertEqual(soup.find("h1").get_text(), 'Ch. 1 - A & B <C> "D"')
+
+    def test_save_chapter_file_escapes_volume_nested_title(self):
+        """Volume-nested chapter headings are escaped as well."""
+        from parser import ChapterMeta
+
+        meta = ChapterMeta(
+            chapter_id="301",
+            volume=1,
+            chapter_number="1",
+            title="A & B <C>",
+            raw_title="1 vol. 1 chapter - A & B <C>",
+            url="",
+            is_locked=False,
+        )
+        chapter = Chapter(
+            meta=meta,
+            body_html="<p>Volume body.</p>",
+            display_title="Vol. 1 Ch. 1 - A & B <C>",
+            ordinal=1,
+        )
+        saved_path = save_chapter_file(chapter, output_dir=self.test_dir)
+
+        self.assertIn("vol_01", saved_path)
+        with open(saved_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("<h2>Vol. 1 Ch. 1 - A &amp; B &lt;C&gt;</h2>", content)
+        self.assertNotIn("<C>", content)
 
     def test_get_saved_chapter_files_sorting(self):
         for num in [10, 2, 1, 20]:
