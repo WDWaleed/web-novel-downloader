@@ -1,6 +1,6 @@
-# 📖 Web Novel Scraper → EPUB (Novelight, Fenrir Realm & Royal Road)
+# 📖 WNDownloader — Web Novel → EPUB (Novelight, Fenrir Realm & Royal Road)
 
-A robust, configurable Python CLI tool that downloads web novel chapters from **Novelight** (`novelight.net`), **Fenrir Realm** (`fenrirealm.com`), and **Royal Road** (`royalroad.com`), cleans junk markup, watermarks, and advertisements, dynamically adapts volume and chapter hierarchies, auto-downloads cover images, and compiles novels into clean, beautifully styled EPUB3 ebooks using Pandoc.
+**WNDownloader** is a robust, configurable Python CLI tool that downloads web novel chapters from **Novelight** (`novelight.net`), **Fenrir Realm** (`fenrirealm.com`), and **Royal Road** (`royalroad.com`), cleans junk markup, watermarks, and advertisements, dynamically adapts volume and chapter hierarchies, auto-downloads cover images, and compiles novels into clean, beautifully styled EPUB3 ebooks using Pandoc.
 
 ---
 
@@ -72,8 +72,8 @@ Requires **Python 3.13+**.
 
 ```powershell
 # Clone or navigate to the project directory
-mkdir "d:\Web Novel Downloader"
-cd "d:\Web Novel Downloader"
+mkdir "d:\WNDownloader"
+cd "d:\WNDownloader"
 git clone https://github.com/WDWaleed/web-novel-downloader.git .
 
 # Create and activate a virtual environment
@@ -128,7 +128,7 @@ python scraper.py https://www.royalroad.com/fiction/204902/argent-wings --list-o
 
 For Royal Road setup, fallback behavior, and troubleshooting, see [`docs/royalroad_support.md`](docs/royalroad_support.md).
 
-The scraper will:
+WNDownloader will:
 
 1. Detect the platform and fetch novel metadata (title, author, cover, description).
 2. Download all free chapters into `output/<novel-slug>/chapters/`.
@@ -244,7 +244,7 @@ python scraper.py "https://fenrirealm.com/series/absolute-regression" `
 ## 📂 Project Structure
 
 ```
-Web Novel Downloader/
+WNDownloader/
 ├── config.py                 # Default settings, timeouts, and fallback configurations
 ├── utils.py                  # Shared helpers: source detection, slug extraction, output dir resolution
 ├── fetcher.py                # HTTP requests, session management, retry logic, cover downloader
@@ -264,7 +264,7 @@ Web Novel Downloader/
 │   ├── fetcher.py            # requests fetcher, challenge detection, Playwright fallback
 │   ├── parser.py             # Fiction metadata, TOC, chapter, navigation parsers
 │   └── scraper.py            # Royal Road download/EPUB orchestrator, info, list-only
-├── tests/                    # Comprehensive automated unit test suite (210 tests)
+├── tests/                    # Comprehensive automated unit test suite (215 tests)
 │   ├── test_scraper.py
 │   ├── test_fetcher.py
 │   ├── test_epub_builder.py
@@ -294,7 +294,7 @@ Run the full automated test suite with Python's built-in `unittest`:
 .venv\Scripts\python.exe -m unittest
 ```
 
-The suite covers Novelight, Fenrir Realm, and Royal Road parsing, fetching, routing, EPUB assembly, challenge classification, fallback behavior, and failure modes. At v1.1.0 readiness it reports **210 tests**.
+The suite covers Novelight, Fenrir Realm, and Royal Road parsing, fetching, routing, EPUB assembly, challenge classification, fallback behavior, and failure modes. The current suite reports **215 tests**.
 
 ---
 

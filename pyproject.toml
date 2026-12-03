@@ -1,5 +1,5 @@
 [project]
-name = "25-novelight-wn-downloader"
+name = "wndownloader"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [

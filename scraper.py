@@ -1,5 +1,5 @@
 """
-Main orchestrator CLI for the Novelight Web Novel Scraper.
+Main orchestrator CLI for WNDownloader.
 Coordinates index fetching, chapter filtering, JSON downloading,
 and volume-nested EPUB compilation with resume and graceful exit support.
 Uses Rich for terminal output with Windows cp1252 safety.
@@ -58,7 +58,7 @@ if sys.platform == "win32":
         pass
 
 console = Console(highlight=False)
-logger = logging.getLogger("novelight_scraper")
+logger = logging.getLogger("wndownloader")
 
 # Terminal-safe status strings
 STATUS_CACHED   = "[dim]Cached[/dim]"
@@ -422,7 +422,7 @@ def is_chapter_downloaded(meta: ChapterMeta, ordinal: int, chapters_dir: str) ->
 def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     """Configure and parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Novelight Web Novel Scraper -> EPUB",
+        description="WNDownloader -> EPUB",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
@@ -837,7 +837,7 @@ def scrape_novel(args: argparse.Namespace) -> None:
     console.print()
     console.print(
         Panel.fit(
-            f"[bold cyan]Novelight Web Novel Scraper[/bold cyan]\n"
+            f"[bold cyan]WNDownloader[/bold cyan]\n"
             f"[dim]Book ID:[/dim] [yellow]{args.book_id}[/yellow]  "
             f"[dim]|[/dim]  [dim]Free Only:[/dim] [yellow]{args.free_only}[/yellow]  "
             f"[dim]|[/dim]  [dim]Output:[/dim] [yellow]{args.output_dir}[/yellow]",

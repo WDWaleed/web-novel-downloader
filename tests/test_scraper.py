@@ -1,5 +1,5 @@
 """
-Unit tests for the Novelight scraper orchestration module.
+Unit tests for the WNDownloader orchestration module.
 """
 
 import os

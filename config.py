@@ -1,5 +1,5 @@
 """
-Configuration constants for the Novelight Web Novel Scraper.
+Configuration constants for WNDownloader.
 Targets: "Shut Up, Malevolent Dragon! I Don't Want to Have Any More Children With You"
 All knobs can be customized here or overridden via CLI flags in scraper.py.
 """

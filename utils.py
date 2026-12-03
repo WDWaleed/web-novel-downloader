@@ -1,5 +1,5 @@
 """
-Shared utility functions for the Novelight scraper.
+Shared utility functions for WNDownloader.
 Kept in a standalone module to avoid circular imports between
 scraper.py and fenrirealm/scraper.py.
 """

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Project renamed to WNDownloader:** The project is now **WNDownloader** (distribution/package slug `wndownloader`) instead of being named after its first supported source. Updated the README, CLI banner/description, logger name, package metadata, and desktop plan identifiers. **Novelight remains the name of the supported source site**: URLs, parsers, `--source novelight`, the `novelight` source adapter, and source-specific behavior are unchanged.
+
 ### Fixed
 
 - **Saved chapter titles and next-chapter URLs are HTML-escaped (`ISS-12`):** `save_chapter_file()` now escapes `<title>`/heading text and the `next-chapter-url` meta content, so `&`, `<`, `>`, and quotes in chapter titles can no longer corrupt the saved HTML or EPUB markup. `extract_next_url_from_file()` unescapes the stored URL so resume round-trips stay exact. Added flat and volume-nested regression tests; full suite **215 tests**.
