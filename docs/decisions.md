@@ -241,11 +241,11 @@
 - Project identifiers: `pyproject.toml` distribution `wndownloader`; planned service package `wndownloader_service`; desktop identifier `com.wdwaleed.wndownloader`; default data root `%LOCALAPPDATA%\WNDownloader`; environment overrides `WNDOWNLOADER_DATA_DIR`, `WNDOWNLOADER_LOG_DIR`, and `WNDOWNLOADER_LIVE_TESTS`.
 - Reason: the tool supports Novelight, Fenrir Realm, and Royal Road, so source-specific naming misrepresents the project and complicates desktop branding.
 
-### Configurable library location (D30)
+### Configurable library location (D30) — deferred to v2.1+
 
-- Decision: the desktop library root is user-configurable from Settings > Library location. The default remains `%LOCALAPPDATA%\WNDownloader\`, containing `library.db`, `novels/`, and `cache/`; logs stay in `%LOCALAPPDATA%\WNDownloader\logs`.
+- Decision (deferred to v2.1+): the desktop library root will be user-configurable from Settings > Library location. v2.0.0 uses the default root and `WNDOWNLOADER_DATA_DIR` only. The default remains `%LOCALAPPDATA%\WNDownloader\`, containing `library.db`, `novels/`, and `cache/`; logs stay in `%LOCALAPPDATA%\WNDownloader\logs`.
 - A small bootstrap `location.json` in the default app-data directory records a custom root. Resolution order is `WNDOWNLOADER_DATA_DIR` (tests/dev), then `location.json`, then the default root. If a custom root is unavailable, the app reports a recoverable error instead of silently creating an empty library at the default path.
 - Changing location is a durable `relocate` job. It blocks while jobs are active, validates the target (absolute local path, writable, enough free space, not the install directory, not the same root), copies to a staging directory, verifies the SQLite integrity and chapter file hashes, atomically updates `location.json`, and restarts the service. The previous root is retained as a manual-cleanup backup; nothing is deleted automatically.
-- The UI also supports switching to an existing valid WNDownloader library without merging. Merging two libraries, per-novel destination folders, network/removable targets, and automatic backup deletion are out of scope for v2.0.0.
+- The v2.1+ UI will also support switching to an existing valid WNDownloader library without merging. Merging two libraries, per-novel destination folders, network/removable targets, and automatic backup deletion remain out of scope for v2.0.0.
 - The CLI is unchanged: `--output-dir` and `output/<slug>/` remain CLI-only concepts.
-- Milestone: M7.4a in `docs/tauri_implementation.md`; no desktop code exists yet, so this records the accepted design before implementation.
+- Status: deferred to v2.1+ (Appendix E); `M7.4a` is not part of the v2.0.0 plan. The design is retained here and in D30 of `docs/tauri_implementation.md`; `M5.2` keeps `FileStore` root injection so relocation can be added without a rewrite.
