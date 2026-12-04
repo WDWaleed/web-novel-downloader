@@ -249,3 +249,48 @@
 - The v2.1+ UI will also support switching to an existing valid WNDownloader library without merging. Merging two libraries, per-novel destination folders, network/removable targets, and automatic backup deletion remain out of scope for v2.0.0.
 - The CLI is unchanged: `--output-dir` and `output/<slug>/` remain CLI-only concepts.
 - Status: deferred to v2.1+ (Appendix E); `M7.4a` is not part of the v2.0.0 plan. The design is retained here and in D30 of `docs/tauri_implementation.md`; `M5.2` keeps `FileStore` root injection so relocation can be added without a rewrite.
+
+## 2026-12-04 - M0.1 baseline and A0-A9 decisions
+
+### Baseline
+
+- Baseline commit before M0.1: `3e74482` (ISS-13 fix `7f48d0f`; project rename `114fd97`).
+- Offline suite: **228 tests, 1 skipped, 227 executed, OK**. The skipped test is the live Novelight watermark audit.
+- `tests/test_watermark_batch.py` now runs only when `WNDOWNLOADER_LIVE_TESTS=1`; the default suite makes no live `novelight.net` requests (D21).
+- `scraper.py --help` reports `WNDownloader -> EPUB`.
+- Identity confirmed: display name `WNDownloader`; package/slug `wndownloader`; desktop identifier `com.wdwaleed.wndownloader`; Novelight remains a source name, not the project name. Rename commit: `114fd97`.
+
+### Toolchain verified on the development machine
+
+- Windows 11 Pro 10.0.26200 x64; Windows 10 22H2 is the supported floor.
+- Python 3.13.7 in `.venv`.
+- Node 24.11.1; npm 11.6.2.
+- Rust 1.99.1 stable, host `x86_64-pc-windows-msvc`; Cargo 1.99.1.
+- Pandoc 3.8.3.
+- WebView2 Runtime 158.0.4370.45.
+- `gh` GitHub CLI is not installed; optional until M10.4.
+
+### A0-A9 resolutions
+
+- **A0:** Windows-only desktop v1; minimum Windows 10 22H2 / Windows 11 x64. Confirmed.
+- **A1:** Bundle Pandoc; use installed Chrome/Edge for Playwright; offer an optional Chromium download instead of bundling Chromium. Confirmed.
+- **A2:** Tray behavior and start-with-Windows are deferred to v2.1+. Confirmed as part of the v2.1+ deferrals.
+- **A3:** Default library root `%LOCALAPPDATA%\WNDownloader\`, with `WNDOWNLOADER_DATA_DIR` override for dev/tests; runtime relocation and legacy `output/` import deferred to v2.1+ (D30). Confirmed.
+- **A4:** Desktop updates publish on GitHub Releases at `WDWaleed/web-novel-downloader`; the updater private key is owned by WDWaleed and stored in GitHub Actions secrets plus an offline backup. Confirmed.
+- **A5:** Publisher name `WNDownloader`; first desktop release `v2.0.0`; a simple placeholder icon is generated at M6.1 and can be replaced later. Confirmed.
+- **A6:** The user runs the manual acceptance checklists at M2.7, M3.8, M7.6, M8.6, M9.5, M10.5, and M11.5. Confirmed.
+- **A7:** Visible browser, human solves the challenge, the app waits and reuses the profile; no automated CAPTCHA solving. Confirmed.
+- **A8:** The daily check notifies in-app only; it does not auto-apply downloads or rebuilds. Confirmed.
+- **A9:** Three-release train confirmed: `v1.2.0` (all issues + improvements), `v1.3.0` (FF-01/FF-02/FF-05), then `v2.0.0-alpha.1` through `v2.0.0` desktop with auto-update. FF-03, FF-04, FF-06, FF-07, relocation, legacy import, tray/notifications, and backup/restore are deferred to v2.1+. Confirmed.
+
+### Release train and tags
+
+- `v1.2.0`: ISS-01 through ISS-13 plus IMP-01 through IMP-09.
+- `v1.3.0`: FF-01 reports, FF-02 update checks, FF-05 profiles.
+- `v2.0.0-alpha.1` -> `v2.0.0`: desktop service foundation through feature-complete release.
+- Deferred to v2.1+: FF-03, FF-04, FF-06, FF-07, runtime library relocation, legacy `output/` import, tray/notifications, and backup/restore.
+- `v1.1.2` is not tagged. The ISS-13 watermark fix rides in `v1.2.0`.
+
+### Challenge boundary
+
+- The app never solves CAPTCHAs. It opens a visible browser when a challenge appears, waits for the human to finish, and reuses the browser profile for later requests.

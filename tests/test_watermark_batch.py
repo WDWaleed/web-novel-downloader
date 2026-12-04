@@ -12,7 +12,6 @@ import os
 import re
 import sys
 import unittest
-import os
 
 # Ensure project root is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -40,6 +39,7 @@ logger = logging.getLogger("watermark_verifier")
 
 CACHE_DIR = ".test_cache"
 AUDIT_REPORT_PATH = "watermark_audit_results.md"
+LIVE_TESTS_ENABLED = os.environ.get("WNDOWNLOADER_LIVE_TESTS") == "1"
 
 # Suspicious patterns to detect potential leaks/unseen watermark variants
 LEAK_PATTERNS = [
@@ -275,6 +275,10 @@ def run_watermark_audit(start_ch: int = 1, count: int = 0) -> list[dict]:
     return results
 
 
+@unittest.skipUnless(
+    LIVE_TESTS_ENABLED,
+    "set WNDOWNLOADER_LIVE_TESTS=1 to run the live Novelight watermark audit",
+)
 class TestWatermarkBatch(unittest.TestCase):
     """Unit test runner wrapper."""
 
