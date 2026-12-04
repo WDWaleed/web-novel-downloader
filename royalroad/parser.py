@@ -14,7 +14,7 @@ from html import escape
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from royalroad.config import (
     BASE_URL,
@@ -43,6 +43,32 @@ _CHAPTER_PATH_RE = re.compile(
     r"/chapter/(?P<chapter_id>\d+)(?:/(?P<chapter_slug>[A-Za-z0-9][A-Za-z0-9_-]*))?"
 )
 _EMBEDDED_CHAPTERS_RE = re.compile(r"window\.chapters\s*=\s*")
+
+# Royal Road injects a paraphrased anti-piracy notice into the rendered chapter
+# DOM as a standalone <span> wrapped in <br> tags. The class name is random per
+# chapter and shared with ordinary paragraphs, so detection uses the element
+# shape and the notice's semantics instead.
+_WATERMARK_PERMISSION_RE = re.compile(
+    r"(?i)(?:"
+    r"without\s+(?:the\s+)?(?:author['’]s?\s+|their\s+)?"
+    r"(?:permission|consent|approval)"
+    r"|unapproved"
+    r"|did\s+not\s+(?:give\s+)?(?:permission|consent|approval)"
+    r"|did\s+not\s+permit"
+    r"|not\s+permitted"
+    r"|no\s+(?:the\s+)?(?:author['’]s?\s+|their\s+)?"
+    r"(?:permission|consent|approval)"
+    r"|not\s+permission\s+to\s+copy"
+    r"|not\s+been\s+given\s+permission"
+    r")"
+)
+_WATERMARK_AUTHOR_RE = re.compile(
+    r"(?i)(?:author|creator|writer|publish|posting|official)"
+)
+_WATERMARK_READ_RE = re.compile(
+    r"(?i)(?:read|support|copy|copied|reproduce|taken|appears|"
+    r"comes\s+from|provided|supplied)"
+)
 
 
 class RoyalRoadParseError(ValueError):
@@ -471,20 +497,76 @@ def _select_chapter_content(soup: BeautifulSoup):
     return None
 
 
+def _looks_like_royalroad_watermark(text: str) -> bool:
+    """Return True when ``text`` matches Royal Road's anti-piracy notice."""
+    text = _clean_text(text)
+    if not 60 <= len(text) <= 500:
+        return False
+    return bool(
+        _WATERMARK_PERMISSION_RE.search(text)
+        and _WATERMARK_AUTHOR_RE.search(text)
+        and _WATERMARK_READ_RE.search(text)
+    )
+
+
+def _is_royalroad_watermark_node(node: Tag) -> bool:
+    """Return True for a ``<br>``-wrapped standalone anti-piracy notice."""
+    if node.name != "span":
+        return False
+
+    child_tags = [child for child in node.children if isinstance(child, Tag)]
+    if len(child_tags) != 2 or any(child.name != "br" for child in child_tags):
+        return False
+
+    return _looks_like_royalroad_watermark(node.get_text(" ", strip=True))
+
+
+def strip_royalroad_watermarks(content: Tag) -> int:
+    """Remove Royal Road's injected anti-piracy notices from ``content``.
+
+    The notice is a standalone ``<span>`` wrapped in exactly two ``<br>`` tags
+    and uses a paraphrased sentence, so detection uses that shape plus the
+    notice's semantics. Royal Road's random per-chapter class is deliberately
+    ignored, and ordinary prose paragraphs are left alone.
+
+    Returns:
+        The number of notice blocks removed.
+    """
+    removed = 0
+    for node in list(content.find_all("span")):
+        if node.parent is None:
+            continue
+        if _is_royalroad_watermark_node(node):
+            node.decompose()
+            removed += 1
+    return removed
+
+
+def _remove_empty_prose_containers(content: Tag) -> None:
+    """Drop empty wrappers left after junk or watermark removal."""
+    for node in content.find_all(["p", "span", "div"]):
+        if node.parent is None:
+            continue
+        if node.find(["img", "hr"]) is not None:
+            continue
+        if not _clean_text(node):
+            node.decompose()
+
+
 def _clean_chapter_body(content) -> str:
     """Remove non-prose containers from ``content`` and preserve prose HTML.
 
     Royal Road paragraphs may carry random presentation classes. The cleaner
-    only removes scripts, ads, author-note/portlet blocks, and empty paragraphs;
-    inline formatting and separators inside the surviving prose are untouched.
+    only removes scripts, ads, author-note/portlet blocks, injected anti-piracy
+    notices, and empty wrappers; inline formatting and separators inside the
+    surviving prose are untouched.
     """
     for selector in SELECTOR_CHAPTER_CONTENT_REMOVE:
         for junk in content.select(selector):
             junk.decompose()
 
-    for paragraph in content.find_all("p"):
-        if not paragraph.get_text(strip=True) and paragraph.find("img") is None:
-            paragraph.decompose()
+    strip_royalroad_watermarks(content)
+    _remove_empty_prose_containers(content)
 
     if not _clean_text(content):
         return ""

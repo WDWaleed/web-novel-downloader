@@ -64,6 +64,16 @@ Flags:
 
 The profile is stored in `.rr_browser_profile/` and is git-ignored. It is separate from Fenrir Realm's `.browser_profile/` so cookies and challenge state never mix. If a challenge remains unresolved, the browser path raises the same typed challenge error instead of returning challenge HTML.
 
+## Existing downloads and anti-piracy notices
+
+New chapter parses remove Royal Road's injected anti-piracy notice automatically. Existing chapter files and EPUBs keep the notice until they are cleaned and rebuilt. Use the one-off cleanup script:
+
+```powershell
+python scripts/clean_royalroad_watermarks.py output/argent-wings
+```
+
+The script rewrites `chapters/chapter_*.html` atomically and then rebuilds the EPUB through the normal Royal Road CLI. Cached chapters are reused; only the fiction metadata is fetched. `--no-rebuild` cleans files only, `--dry-run` previews the changes, and `--url` overrides the fiction URL derived from chapter metadata.
+
 ## Troubleshooting
 
 | Symptom | What to try |

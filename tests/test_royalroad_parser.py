@@ -20,6 +20,7 @@ from royalroad.parser import (
     parse_royalroad_chapter_navigation,
     parse_royalroad_fiction_info,
     parse_royalroad_url,
+    strip_royalroad_watermarks,
 )
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "royalroad"
@@ -850,3 +851,140 @@ class TestRoyalRoadChapterCleaningInvariants(unittest.TestCase):
         ):
             with self.subTest(outside_text=outside_text):
                 self.assertNotIn(outside_text, body_html)
+
+
+class TestRoyalRoadWatermarkCleaning(unittest.TestCase):
+    """Royal Road injects paraphrased anti-piracy notices into chapter DOM."""
+
+    CHAPTER_URL = (
+        "https://www.royalroad.com/fiction/204902/argent-wings"
+        "/chapter/4350190/chapter-2-beliam"
+    )
+    META = RoyalRoadChapterMeta(
+        fiction_id="204902",
+        fiction_slug="argent-wings",
+        chapter_id="4350190",
+        chapter_slug="chapter-2-beliam",
+        ordinal=2,
+        title="Chapter 2 - The Notice",
+        chapter_url=CHAPTER_URL,
+        release_text="17 days ago",
+    )
+    WATERMARK_TEXTS = tuple(
+        line.strip()
+        for line in """
+        Royal Road carries the author's chapter, while this page presents it without permission. Reading the author's posting helps support their writing.
+        A copy made without the author's permission appears here; the author's official page has the chapter. Reading it there supports them.
+        On the Royal Road site, the author publishes this chapter; this copy was made without approval. Reading that version supports their work.
+        Copied without the author's consent, this chapter comes from Royal Road. Reading the author's posting there supports the story's creator.
+        Copied from the author's publication page without permission, this chapter is best read where they post it. That supports the creator.
+        RoyalRoad has the author's chapter, while this copy was made without their consent. Reading the posted version supports the creator.
+        RoyalRoad carries the author's own chapter, while this copy was made without approval. Reading the posted version supports their writing.
+        A chapter from royalroad.com appears here without permission. The author's version on that site supports the person who wrote it.
+        The author's own posting was copied for this page without consent. Reading the chapter where they share it supports continued creation.
+        The author's chapter on www.royalroad.com was copied here without consent. Reading the version they publish supports continued work.
+        RoyalRoad provides the author's posting; this page reproduced it without approval. Reading the author's version supports the creator.
+        RoyalRoad is the author's publication home for this chapter, which appears here without permission. Reading it there helps support them.
+        Where the story is published by its author, this copy appeared without consent. Reading that official page supports their work.
+        An unapproved copy came from the author's publication page. Reading the version they posted supports the story and its creator.
+        This page copied text from royalroad.com without permission. The author's posting remains the place where reading supports their work.
+        This unapproved copy came from the author's chapter on the Royal Road site. Reading the official posting supports their continued work.
+        The author publishes this chapter on royalroad.com, but did not permit this copy. Reading it at the source supports their writing.
+        No consent was given for copying this chapter from the author's official page. Reading it there supports continued writing.
+        This text was taken from royalroad.com without permission from its author. Reading the chapter where they publish supports them.
+        The page where the author publishes supplied this text, but not permission to copy it. Reading their chapter there supports them.
+        """.splitlines()
+        if line.strip()
+    )
+
+    def _watermarked_html(self, text: str) -> str:
+        return (
+            "<html><body><h1>Chapter 2 - The Notice</h1>"
+            '<div class="chapter-content"><p>Before.</p>'
+            f'<span class="crandom"><br/>{text}<br/></span>'
+            "<p>After.</p></div></body></html>"
+        )
+
+    def test_removes_all_observed_watermark_variants(self):
+        for text in self.WATERMARK_TEXTS:
+            with self.subTest(text=text[:60]):
+                chapter = parse_royalroad_chapter(
+                    self._watermarked_html(text), self.META
+                )
+                self.assertNotIn(text, chapter.body_html)
+                self.assertIn("<p>Before.</p>", chapter.body_html)
+                self.assertIn("<p>After.</p>", chapter.body_html)
+
+    def test_preserves_unwrapped_notice_like_prose(self):
+        text = self.WATERMARK_TEXTS[1]
+        html = (
+            "<html><body><h1>Chapter 2 - The Notice</h1>"
+            '<div class="chapter-content"><p>Before.</p>'
+            f"<p>{text}</p>"
+            "<p>After.</p></div></body></html>"
+        )
+        chapter = parse_royalroad_chapter(html, self.META)
+        self.assertIn(text, chapter.body_html)
+        self.assertIn("Before.", chapter.body_html)
+        self.assertIn("After.", chapter.body_html)
+
+    def test_removes_multiple_notices_in_one_chapter(self):
+        first = self.WATERMARK_TEXTS[0]
+        second = self.WATERMARK_TEXTS[3]
+        html = (
+            "<html><body><h1>Chapter 2 - The Notice</h1>"
+            '<div class="chapter-content">'
+            f'<span class="crandom"><br/>{first}<br/></span>'
+            "<p>Middle prose.</p>"
+            f'<span class="crandom"><br/>{second}<br/></span>'
+            "<p>Ending prose.</p></div></body></html>"
+        )
+        chapter = parse_royalroad_chapter(html, self.META)
+        self.assertNotIn(first, chapter.body_html)
+        self.assertNotIn(second, chapter.body_html)
+        self.assertIn("Middle prose.", chapter.body_html)
+        self.assertIn("Ending prose.", chapter.body_html)
+
+    def test_removes_notice_inside_paragraph_without_dropping_prose(self):
+        text = self.WATERMARK_TEXTS[2]
+        html = (
+            "<html><body><h1>Chapter 2 - The Notice</h1>"
+            '<div class="chapter-content">'
+            f'<p>Before <span class="crandom"><br/>{text}<br/></span> after.</p>'
+            "</div></body></html>"
+        )
+        chapter = parse_royalroad_chapter(html, self.META)
+        self.assertNotIn(text, chapter.body_html)
+        self.assertIn("Before", chapter.body_html)
+        self.assertIn("after.", chapter.body_html)
+
+    def test_preserves_legitimate_mentions_and_line_breaks(self):
+        chapter = parse_royalroad_chapter(
+            load_fixture("chapter_argent_wings_watermarked.html"), self.META
+        )
+        body = chapter.body_html
+        self.assertNotIn("Royal Road carries", body)
+        self.assertNotIn("An unapproved copy", body)
+        self.assertNotIn("Copied without", body)
+        self.assertNotIn("This author note", body)
+        self.assertIn(
+            "You can read the official version on Royal Road. "
+            "Please support the author.",
+            body,
+        )
+        self.assertIn("A line of verse", body)
+        self.assertIn("Another line of verse", body)
+        self.assertIn("The ruined hall stretched into darkness.", body)
+        self.assertIn(
+            "The door closed behind her with a sound like a held breath.",
+            body,
+        )
+        soup = BeautifulSoup(body, "html.parser")
+        self.assertEqual(len(soup.find_all("p")), 5)
+
+    def test_strip_is_idempotent(self):
+        chapter = parse_royalroad_chapter(
+            load_fixture("chapter_argent_wings_watermarked.html"), self.META
+        )
+        soup = BeautifulSoup(chapter.body_html, "html.parser")
+        self.assertEqual(strip_royalroad_watermarks(soup), 0)

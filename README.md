@@ -264,7 +264,7 @@ WNDownloader/
 │   ├── fetcher.py            # requests fetcher, challenge detection, Playwright fallback
 │   ├── parser.py             # Fiction metadata, TOC, chapter, navigation parsers
 │   └── scraper.py            # Royal Road download/EPUB orchestrator, info, list-only
-├── tests/                    # Comprehensive automated unit test suite (215 tests)
+├── tests/                    # Comprehensive automated unit test suite (228 tests)
 │   ├── test_scraper.py
 │   ├── test_fetcher.py
 │   ├── test_epub_builder.py
@@ -294,7 +294,7 @@ Run the full automated test suite with Python's built-in `unittest`:
 .venv\Scripts\python.exe -m unittest
 ```
 
-The suite covers Novelight, Fenrir Realm, and Royal Road parsing, fetching, routing, EPUB assembly, challenge classification, fallback behavior, and failure modes. The current suite reports **215 tests**.
+The suite covers Novelight, Fenrir Realm, and Royal Road parsing, fetching, routing, EPUB assembly, challenge classification, fallback behavior, and failure modes. The current suite reports **228 tests**.
 
 ---
 
