@@ -8,7 +8,7 @@
 
 - **Multi-Platform Support**:
   - **Novelight (`novelight.net`)**: High-speed direct extraction via Novelight's pagination and chapter JSON APIs (`/book/ajax/read-chapter/{id}`).
-  - **Fenrir Realm (`fenrirealm.com`)**: Browser automation powered by Playwright with a persistent profile to navigate Cloudflare Turnstile anti-bot challenges and extract clean chapter prose.
+  - **Fenrir Realm (`fenrirealm.com`)**: Browser automation powered by Playwright with a persistent profile to navigate Cloudflare Turnstile anti-bot challenges and extract clean chapter prose, plus an optional [FlareSolverr](#flaresolverr-optional-recommended-for-fenrir-realm) backend that solves Cloudflare challenges in its own containerized browser (no visible browser windows).
   - **Royal Road (`royalroad.com`)**: Direct HTML extraction for fiction metadata, reading-order TOC, chapter prose, and navigation. If plain requests are blocked by Cloudflare, an opt-out Playwright fallback reuses a persistent Royal Road browser profile.
   - **Smart Dispatch (`--source auto`)**: Automatically detects the target platform directly from the URL.
 
@@ -92,11 +92,13 @@ python -m venv .venv
 # Install Python dependencies (editable install from pyproject.toml)
 pip install -e .
 
-# Install Playwright browser engine (required for Fenrir Realm and the Royal Road fallback)
+# Install Playwright browser engine (required for the Royal Road fallback, and for Fenrir Realm when not using FlareSolverr)
 playwright install chromium
 ```
 
 With `uv`, the equivalent is `uv sync` (add `--extra dev` for the quality gate).
+
+Fenrir Realm downloads also work without a local Playwright browser when fetches are routed through [FlareSolverr](#flaresolverr-optional-recommended-for-fenrir-realm); otherwise the Playwright engine above is required for Fenrir Realm and the Royal Road fallback.
 
 ### 3. Quality Gate (Contributors)
 
@@ -186,6 +188,8 @@ WNDownloader will:
 | `--jitter`         |                                | `0.2`         | Random variation (+/- seconds) added to delay (Fenrir Realm/Royal Road: `0.5`)  |
 | `--rr-fallback`    | `--no-rr-fallback`             | `True`        | Use Playwright when Royal Road returns a challenge page                        |
 | `--rr-headless`    | `--no-rr-headless`             | `False`       | Run the Royal Road fallback browser headless                                   |
+| `--flaresolverr`   |                                | `None`        | Route Fenrir Realm fetches through the FlareSolverr instance at this URL (env: `FLARESOLVERR_URL`; the flag wins over the env var) |
+| `--flaresolverr-session` |                            | `wndownloader` | FlareSolverr session name used to persist cookies between fetches (env: `FLARESOLVERR_SESSION`) |
 | `--free-only`      |                                | `True`        | Only download free (unlocked) chapters (Novelight)                             |
 | `--include-locked` |                                | `False`       | Attempt to download locked/premium chapters (Novelight)                        |
 | `--volumes`        |                                | `None`        | Comma-separated volume numbers to download, e.g. `1,2,3` (Novelight)           |
@@ -343,6 +347,40 @@ python scraper.py "https://fenrirealm.com/series/absolute-regression" `
   --epub-filename "absolute_regression_v1.epub"
 ```
 
+### FlareSolverr (optional, recommended for Fenrir Realm)
+
+[FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) is a service that solves Cloudflare challenges (including Turnstile) in its own containerized browser and returns the rendered page HTML over a local HTTP API. WNDownloader can route Fenrir Realm chapter and series fetches through it instead of the local Playwright browser.
+
+**Why use it:** the Playwright-only path can stall on Cloudflare Turnstile re-challenges in headless mode, and headed mode pops visible browser windows. FlareSolverr solves the challenge inside its own container, so downloads run unattended with no visible windows.
+
+**Run it with Docker** (default port `8191`):
+
+```powershell
+docker run -d --name flaresolverr -p 8191:8191 ghcr.io/flaresolverr/flaresolverr:latest
+```
+
+**Usage:**
+
+```powershell
+# Route Fenrir Realm fetches through a local FlareSolverr instance
+python scraper.py https://fenrirealm.com/series/absolute-regression --flaresolverr http://localhost:8191
+
+# Use a named session (cookies persist between chapters)
+python scraper.py https://fenrirealm.com/series/absolute-regression --flaresolverr http://localhost:8191 --flaresolverr-session my-session
+```
+
+The same settings can come from the environment: `FLARESOLVERR_URL` (equivalent to `--flaresolverr`; the flag wins over the env var) and `FLARESOLVERR_SESSION` (session name; default `wndownloader`). Both flags affect the Fenrir Realm (`--source fenrirealm`) download path only.
+
+**Behavior notes:**
+
+- **Session recovery:** transient failures (network errors, FlareSolverr error statuses, Cloudflare challenge pages) destroy the named session and retry with 2s/4s/8s backoff, hard-capped at 4 attempts per fetch. Deterministic failures (chapter not found / 404, wrong page shape, below-size responses) fail fast after a single attempt without retrying or resetting the session, so numbering gaps cost no retries and keep the cookie session intact.
+- **Content validation:** fetched HTML must contain the reader-area marker, must not contain the Cloudflare "Verifying access" interstitial text, and must exceed a minimum size (chapter pages: 1,000 bytes; series pages: `/series/` marker and 10,000 bytes). Challenge pages served with HTTP 200 are rejected and retried with a fresh session, so junk is never saved as a chapter.
+- **Fallback:** on any FlareSolverr failure the fetcher logs a warning and falls back to the Playwright browser path for that URL. When FlareSolverr is not configured, behavior is exactly as before (Playwright).
+- **Abort on fetch failure:** if a chapter fetch fails on both backends, the run aborts with a non-zero exit code (2) and a clear message — no partial EPUB is compiled and labeled as success. Parser-determined end-of-series and `Ctrl+C` partial compile are unchanged.
+- **Coverage check:** after the download loop, WNDownloader compares the downloaded chapters against the chapter list published on the series page — this also runs when the scraper stops on an explicit end-of-series marker, so a legitimate complete series still passes while only genuinely incomplete downloads abort. A complete download exits 0 as before; an incomplete download (for example, one stopped early by Cloudflare challenge contamination) exits non-zero with a clear error naming the expected vs actual chapter counts, and no partial EPUB is compiled — re-run to resume. The check is skipped for intentionally bounded runs (`--max-chapters` reached or an explicit `--start-chapter` range) and `Ctrl+C`-interrupted runs, which keep their current behavior (partial compile allowed); it is also skipped with a loud warning when the series page chapter list cannot be fetched or parsed.
+- **Resume re-validation:** cached chapter files are re-validated on resume (minimum size plus a content marker); junk cached files — for example old Cloudflare challenge pages saved by earlier unvalidated fetchers — are re-fetched automatically instead of being trusted, so re-running to resume is safe even for previously poisoned download folders.
+- **Known limitation:** `--info` remains Playwright-only; it does not use the FlareSolverr backend.
+
 ---
 
 ## 📂 Project Structure
@@ -364,6 +402,7 @@ WNDownloader/
 ├── profiles.py               # Source-aware browser profile inspection/reset/login
 ├── workflow.py               # Workflow validation plus shared run/cover/EPUB helpers
 ├── browser.py                # Shared persistent Playwright session
+├── flaresolverr.py           # FlareSolverr client: session recovery and content validation
 ├── cli.py                    # Argument parsing, source dispatch, and exit codes
 ├── ui.py                     # Rich progress, tables, info panels, and logging
 ├── scraper.py                # Thin compatibility CLI entry point
@@ -378,7 +417,7 @@ WNDownloader/
 │   └── scraper.py            # Novelight download/EPUB orchestrator
 ├── fenrirealm/               # Fenrir Realm scraping package
 │   ├── __init__.py
-│   ├── fetcher.py            # Playwright browser session & challenge handling
+│   ├── fetcher.py            # Playwright session & challenge handling + optional FlareSolverr routing
 │   ├── parser.py             # Series overview info parser & chapter content extractor
 │   └── scraper.py            # Fenrir Realm download orchestrator & sequential crawler
 ├── royalroad/                # Royal Road scraping package
