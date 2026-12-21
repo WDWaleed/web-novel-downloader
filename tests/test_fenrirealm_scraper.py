@@ -45,6 +45,19 @@ EXPLICIT_END_HTML = """
 """
 
 
+def series_index_html(numbers):
+    links = "".join(
+        f'<a class="btn-chapter" href="/series/absolute-regression/{number}">'
+        f"<div><span>Ch. {number}</span></div></a>"
+        for number in numbers
+    )
+    return (
+        '<html><body><div id="list-chapter">'
+        f'<div class="grid-chapter">{links}</div>'
+        "</div></body></html>"
+    )
+
+
 class TestFenrirPacing(unittest.TestCase):
     def test_source_defaults(self):
         self.assertEqual(resolve_pacing(), (1.5, 0.5))
@@ -192,12 +205,16 @@ class TestFenrirGapHandling(FenrirScrapeTestCase):
         self.assertEqual(mock_fetch.call_count, 2)
 
     def test_explicit_end_signal_stops_the_run(self):
-        rows, mock_fetch, _ = self.run_scrape(
-            {
-                1: chapter_html(1),
-                2: EXPLICIT_END_HTML,
-            }
-        )
+        with patch(
+            "fenrirealm.scraper.fetch_series_page_html",
+            return_value=series_index_html([1]),
+        ):
+            rows, mock_fetch, _ = self.run_scrape(
+                {
+                    1: chapter_html(1),
+                    2: EXPLICIT_END_HTML,
+                }
+            )
 
         self.assertTrue(os.path.isfile(self.chapter_path(1)))
         self.assertFalse(os.path.isfile(self.chapter_path(2)))
