@@ -37,6 +37,7 @@ py-modules = [
     "config",
     "epub_builder",
     "fetcher",
+    "flaresolverr",
     "manifest",
     "parser",
     "results",

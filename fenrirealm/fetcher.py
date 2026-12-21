@@ -20,11 +20,18 @@ from fenrirealm.parser import (
     has_fenrirealm_legacy_chapter_links,
     parse_fenrirealm_chapter_index_state,
 )
+from flaresolverr import (
+    DEFAULT_SESSION_NAME,
+    FlareSolverrClient,
+    FlareSolverrError,
+)
 from source_config import resolve_pacing as _resolve_source_pacing
 
 logger = logging.getLogger(__name__)
 
 _CHALLENGE_SELECTOR = "[data-testid='unlock-visible-challenge']"
+_SERIES_EXPECT_MARKER = "/series/"
+_SERIES_MIN_BYTES = 10_000
 
 _session = PersistentBrowserSession(
     profile_dir=USER_DATA_DIR,
@@ -32,6 +39,17 @@ _session = PersistentBrowserSession(
     timeout_ms=BROWSER_TIMEOUT,
     ready_selectors=(SELECTOR_CONTENT,),
 )
+
+_flaresolverr: FlareSolverrClient | None = None
+
+
+def configure_flaresolverr(base_url: str | None, session_name: str | None = None) -> None:
+    """Route fetches through the FlareSolverr at ``base_url``; None restores Playwright-only."""
+    global _flaresolverr
+    if base_url:
+        _flaresolverr = FlareSolverrClient(base_url, session_name or DEFAULT_SESSION_NAME)
+    else:
+        _flaresolverr = None
 
 
 def set_profile_dir(path: str) -> None:
@@ -86,8 +104,21 @@ def fetch_chapter_html(
 ) -> str:
     """
     Navigate to a Fenrir Realm chapter URL and return fully rendered HTML.
-    Waits for Cloudflare Turnstile to resolve and content to appear.
+    Routes through FlareSolverr when configured (content-validated), otherwise
+    waits for Cloudflare Turnstile to resolve and content to appear via Playwright.
     """
+    if _flaresolverr is not None:
+        try:
+            html = _flaresolverr.fetch(url, timeout_ms=timeout)
+            logger.debug("Fetched %d bytes from %s via FlareSolverr", len(html), url)
+            return html
+        except FlareSolverrError as exc:
+            logger.warning(
+                "FlareSolverr fetch failed for %s: %s. Falling back to Playwright.",
+                url,
+                exc,
+            )
+
     browser = session or _session
 
     def is_ready(page: Any, _html: str) -> bool:
@@ -120,11 +151,32 @@ def fetch_series_page_html(
 ) -> str:
     """
     Navigate to a Fenrir Realm series overview URL and return fully rendered HTML.
-    Waits for the visible chapter grid or an explicit loaded-empty state while
-    treating loading skeletons as not ready. Falls back to legacy chapter-list
+    Routes through FlareSolverr when configured (validated for chapter links),
+    otherwise waits for the visible chapter grid or an explicit loaded-empty state
+    while treating loading skeletons as not ready. Falls back to legacy chapter-list
     markup or, on the bounded timeout, returns the final HTML for sequential
     probing.
     """
+    if _flaresolverr is not None:
+        try:
+            html = _flaresolverr.fetch(
+                url,
+                timeout_ms=timeout,
+                expect_marker=_SERIES_EXPECT_MARKER,
+                min_bytes=_SERIES_MIN_BYTES,
+            )
+            logger.debug(
+                "Fetched %d bytes from series page %s via FlareSolverr", len(html), url
+            )
+            return html
+        except FlareSolverrError as exc:
+            logger.warning(
+                "FlareSolverr fetch failed for series page %s: %s. "
+                "Falling back to Playwright.",
+                url,
+                exc,
+            )
+
     browser = session or _session
 
     def is_ready(page: Any, html: str) -> bool:

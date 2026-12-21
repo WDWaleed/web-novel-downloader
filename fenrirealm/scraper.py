@@ -48,12 +48,19 @@ from fenrirealm.config import (
 )
 from fenrirealm.fetcher import (
     close_browser,
+    configure_flaresolverr,
     fetch_chapter_html,
+    fetch_series_page_html,
     get_active_context,
     resolve_pacing,
 )
-from fenrirealm.parser import is_end_of_series, parse_fenrirealm_chapter
+from fenrirealm.parser import (
+    is_end_of_series,
+    parse_fenrirealm_chapter,
+    parse_fenrirealm_chapter_numbers,
+)
 from fetcher import download_cover_image, sleep_with_jitter  # reuse existing rate-limiter
+from flaresolverr import DEFAULT_EXPECT_MARKER, MIN_RESPONSE_BYTES
 from manifest import ManifestStore
 from results import ChapterResult, DownloadStatus, RunReport, render_status
 from workflow import (
@@ -94,20 +101,107 @@ def _build_summary_table(chapters: list[ChapterResult]) -> Table:
     return table
 
 
+_CACHED_CHAPTER_MARKERS = tuple(
+    marker.encode("utf-8") for marker in ('<meta charset="UTF-8">', DEFAULT_EXPECT_MARKER)
+)
+
+
+def _cached_chapter_is_valid(path: str) -> bool:
+    """Return True when a cached chapter file carries real chapter content.
+
+    save_chapter_file wraps extracted paragraphs in the EPUB template, so the
+    reader-area wrapper is absent from saved files; accept either the template
+    marker or the reader-area marker (raw-saved HTML) above the byte floor.
+    A poisoned manifest can mark challenge-page junk as complete, so cached
+    files are re-validated before a chapter is treated as CACHED; invalid
+    files are re-fetched and overwritten by the save path.
+    """
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return False
+    if len(data) < MIN_RESPONSE_BYTES:
+        return False
+    return any(marker in data for marker in _CACHED_CHAPTER_MARKERS)
+
+
 def _is_chapter_cached(
     chapter_number: int,
     chapters_dir: str,
     manifest: ManifestStore | None = None,
 ) -> bool:
-    """Return True when a chapter is cached and still matches its manifest record."""
+    """Return True when a chapter is cached with valid, re-validated content."""
     if manifest is not None:
-        return manifest.is_complete(str(chapter_number))
+        path = manifest.cached_path(str(chapter_number))
+    else:
+        # Fenrir Realm chapters have no volume nesting (all in root chapters_dir)
+        path = get_chapter_write_path(
+            chapter_number, output_dir=chapters_dir, use_volumes=False
+        )
+    if not path or not os.path.isfile(path):
+        return False
+    return _cached_chapter_is_valid(path)
 
-    # Fenrir Realm chapters have no volume nesting (all in root chapters_dir)
-    path = get_chapter_write_path(
-        chapter_number, output_dir=chapters_dir, use_volumes=False
+
+def _enforce_chapter_coverage(
+    report: RunReport,
+    *,
+    start_ch: int,
+    max_ch: int,
+    fetched: int,
+    interrupted: bool,
+) -> None:
+    """Raise before EPUB compilation when a full run stopped short of the
+    chapter list published on the series page."""
+    if interrupted:
+        logger.info("Coverage check skipped: run was interrupted by user (Ctrl+C).")
+        return
+    if start_ch != FIRST_CHAPTER:
+        logger.info(
+            "Coverage check skipped: explicit start chapter %d (partial run requested).",
+            start_ch,
+        )
+        return
+    if max_ch > 0 and fetched >= max_ch:
+        logger.info(
+            "Coverage check skipped: max-chapters limit %d reached (partial run requested).",
+            max_ch,
+        )
+        return
+    series_url = f"{BASE_URL}/series/{SERIES_SLUG}"
+    try:
+        html = fetch_series_page_html(series_url)
+        expected = set(parse_fenrirealm_chapter_numbers(html, series_url))
+    except Exception as exc:
+        logger.warning(
+            "Coverage check skipped: could not fetch or parse series page %s: %s",
+            series_url,
+            exc,
+        )
+        return
+    if not expected:
+        logger.warning(
+            "Coverage check skipped: no chapter links parsed from series page %s.",
+            series_url,
+        )
+        return
+    downloaded = {
+        int(chapter.chapter_number)
+        for chapter in report.chapters
+        if chapter.status in (DownloadStatus.SAVED, DownloadStatus.CACHED)
+        and chapter.chapter_number.isdigit()
+    }
+    missing = expected - downloaded
+    if missing:
+        raise ValueError(
+            f"Incomplete download: series page lists {len(expected)} chapters, "
+            f"{len(downloaded)} downloaded (missing {len(missing)}). "
+            "No EPUB was compiled; re-run to resume."
+        )
+    logger.info(
+        "Coverage check passed: all %d listed chapters downloaded.", len(expected)
     )
-    return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
 def scrape_fenrirealm(args: argparse.Namespace) -> None:
@@ -116,6 +210,11 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
         raise ValueError(
             "--list-only is not supported for Fenrir Realm; use --info instead."
         )
+
+    configure_flaresolverr(
+        getattr(args, "flaresolverr", None),
+        getattr(args, "flaresolverr_session", None),
+    )
 
     atexit.register(close_browser)
 
@@ -292,10 +391,30 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
                     progress.advance(task_id)
                     continue
 
-                # Fetch, parse, and save inside the per-chapter handler so one
-                # malformed page or failed write cannot abort the whole run.
+                # A fetch failure aborts the run: a partial EPUB must never be
+                # compiled and labeled as success.
                 try:
                     html = fetch_chapter_html(url)
+                except Exception as exc:
+                    report.chapters.append(
+                        ChapterResult(
+                            chapter_id=str(chapter_number),
+                            ordinal=chapter_number,
+                            volume=0,
+                            chapter_number=str(chapter_number),
+                            title=f"Ch. {chapter_number}",
+                            status=DownloadStatus.ERROR,
+                            error=str(exc),
+                        )
+                    )
+                    raise ValueError(
+                        f"Chapter {chapter_number} fetch failed at {url}: {exc}. "
+                        "Aborting run; no partial EPUB was compiled."
+                    ) from exc
+
+                # Parse and save inside the per-chapter handler so one
+                # malformed page or failed write cannot abort the whole run.
+                try:
                     chapter = parse_fenrirealm_chapter(html, chapter_number, url)
 
                     if chapter is None:
@@ -424,6 +543,14 @@ def scrape_fenrirealm(args: argparse.Namespace) -> None:
     if report.chapters:
         console.print()
         console.print(_build_summary_table(report.chapters))
+
+    _enforce_chapter_coverage(
+        report,
+        start_ch=start_ch,
+        max_ch=max_ch,
+        fetched=fetched,
+        interrupted=interrupted,
+    )
 
     # EPUB phase (shared finalizer)
     finalize_epub(

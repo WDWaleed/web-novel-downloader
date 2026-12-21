@@ -74,9 +74,13 @@ def make_chapter(chapter_id, ordinal, title=None):
     """Build a shared chapter ready for the save pipeline."""
     title = title or f"Chapter {ordinal}"
     meta = make_meta(chapter_id, ordinal, title=title)
+    body = f"<p>Body for {title}.</p>" + (
+        "<p>Filler paragraph keeping saved files above the cache byte floor.</p>"
+        * 20
+    )
     return Chapter(
         meta=meta,
-        body_html=f"<p>Body for {title}.</p>",
+        body_html=body,
         display_title=title,
         ordinal=ordinal,
     )
@@ -413,15 +417,10 @@ class TestErrorContinuationContract(AdapterContractCase):
                 )
             )
             stack.enter_context(patch("fenrirealm.scraper.sleep_with_jitter"))
-            stack.enter_context(patch("fenrirealm.scraper.build_epub"))
-            table = stack.enter_context(
-                patch(
-                    "fenrirealm.scraper._build_summary_table",
-                    wraps=fenrir_scraper._build_summary_table,
-                )
-            )
-            fenrir_scraper.scrape_fenrirealm(args)
-        return table.call_args.args[0]
+            build = stack.enter_context(patch("fenrirealm.scraper.build_epub"))
+            with self.assertRaises(ValueError) as ctx:
+                fenrir_scraper.scrape_fenrirealm(args)
+        return args, ctx.exception, build
 
     def _run_royalroad(self, novel_dir):
         chapter_html = (
@@ -465,12 +464,11 @@ class TestErrorContinuationContract(AdapterContractCase):
     def test_matrix_records_error_and_downloads_the_next_chapter(self):
         runners = {
             "novelight": self._run_novelight,
-            "fenrirealm": self._run_fenrirealm,
             "royalroad": self._run_royalroad,
         }
         expected_statuses = [DownloadStatus.ERROR, DownloadStatus.SAVED]
 
-        for source in ADAPTERS:
+        for source in runners:
             with self.subTest(source=source):
                 novel_dir = self.novel_dir(source)
                 results = runners[source](novel_dir)
@@ -489,6 +487,21 @@ class TestErrorContinuationContract(AdapterContractCase):
                 self.assertTrue(
                     os.path.exists(self.chapter_path(novel_dir, 2))
                 )
+
+    def test_fenrirealm_fetch_error_aborts_run_without_partial_epub(self):
+        novel_dir = self.novel_dir("fenrirealm")
+        args, error, build = self._run_fenrirealm(novel_dir)
+
+        self.assertIn("malformed chapter", str(error))
+        self.assertIn("Aborting run; no partial EPUB was compiled.", str(error))
+        self.assertEqual(
+            [chapter.status for chapter in args.run_report.chapters],
+            [DownloadStatus.ERROR],
+        )
+        self.assertIn("malformed chapter", args.run_report.chapters[0].error)
+        self.assertFalse(os.path.exists(self.chapter_path(novel_dir, 1)))
+        self.assertFalse(os.path.exists(self.chapter_path(novel_dir, 2)))
+        build.assert_not_called()
 
 
 class TestPacingContract(unittest.TestCase):
