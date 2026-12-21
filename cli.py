@@ -24,6 +24,7 @@ if sys.platform == "win32":
         pass
 
 import config
+from flaresolverr import DEFAULT_SESSION_NAME
 from manifest import utc_now
 from profiles import apply_profile_override, print_profile_status, run_profile_command
 from report import write_from_args
@@ -317,6 +318,26 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=(
             "Run the Royal Road fallback browser headless "
             "(default: headed so a challenge can be solved once)"
+        ),
+    )
+    parser.add_argument(
+        "--flaresolverr",
+        type=str,
+        default=os.environ.get("FLARESOLVERR_URL") or None,
+        metavar="URL",
+        help=(
+            "Route Fenrir Realm fetches through the FlareSolverr instance at URL "
+            "(env: FLARESOLVERR_URL; the flag wins over the env var)"
+        ),
+    )
+    parser.add_argument(
+        "--flaresolverr-session",
+        type=str,
+        default=os.environ.get("FLARESOLVERR_SESSION") or DEFAULT_SESSION_NAME,
+        metavar="NAME",
+        help=(
+            "FlareSolverr session name used to persist cookies between fetches "
+            f"(env: FLARESOLVERR_SESSION; default: {DEFAULT_SESSION_NAME})"
         ),
     )
     parser.add_argument(

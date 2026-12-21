@@ -475,6 +475,30 @@ def parse_fenrirealm_chapter_index(
     return list(parse_fenrirealm_chapter_index_state(html, url).entries)
 
 
+_SERIES_CHAPTER_LINK_RE = re.compile(r"/series/[^/]+/(\d+)(?:/|$)")
+
+
+def parse_fenrirealm_chapter_numbers(html: str, url: str) -> list[int]:
+    """Return the sorted chapter numbers listed on a series overview page.
+
+    Reads the rendered chapter grid first and falls back to legacy
+    ``/series/<slug>/<n>`` links when the grid carries no entries.
+    """
+    soup = BeautifulSoup(html or "", "html.parser")
+    index_state = _chapter_index_state_from_soup(soup, url)
+    numbers: set[int] = set()
+    if index_state.available:
+        numbers.update(entry.chapter_number for entry in index_state.entries)
+    else:
+        for anchor in soup.select("a[href*='/series/'][href*='/']"):
+            if _is_hidden(anchor):
+                continue
+            match = _SERIES_CHAPTER_LINK_RE.search(str(anchor.get("href") or ""))
+            if match:
+                numbers.add(int(match.group(1)))
+    return sorted(numbers)
+
+
 def has_fenrirealm_legacy_chapter_links(html: str) -> bool:
     """Return True when visible legacy ``/series/<slug>/<n>`` links exist."""
     soup = BeautifulSoup(html or "", "html.parser")
